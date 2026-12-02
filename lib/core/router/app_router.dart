@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../features/categories/presentation/screens/categories_screen.dart';
+import '../../features/custom_plan/presentation/screens/home_screen.dart';
 import '../../features/day_context/presentation/day_context_presets_screen.dart';
 import '../../features/analytics/presentation/screens/analytics_screen.dart';
 import '../../features/inbox/presentation/screens/inbox_screen.dart';
@@ -25,7 +26,7 @@ final appNavigatorKey = GlobalKey<NavigatorState>();
 
 final appRouter = GoRouter(
   navigatorKey: appNavigatorKey,
-  initialLocation: '/day',
+  initialLocation: '/home',
   // The Planner owns its deep links: Auth callbacks are consumed by the
   // raw-string callback router, and notifications navigate imperatively.
   // Without this, a platform-provided initial route (Android passes the
@@ -43,7 +44,7 @@ final appRouter = GoRouter(
             const Text('We could not find that page.'),
             const SizedBox(height: 16),
             FilledButton(
-              onPressed: () => context.go('/day'),
+              onPressed: () => context.go('/home'),
               child: const Text('Home'),
             ),
           ],
@@ -55,6 +56,7 @@ final appRouter = GoRouter(
     ShellRoute(
       builder: (context, state, child) => AdaptiveShell(child: child),
       routes: [
+        GoRoute(path: '/home', builder: (context, state) => const HomeScreen()),
         GoRoute(
           path: '/day',
           builder: (context, state) => const DayViewScreen(),

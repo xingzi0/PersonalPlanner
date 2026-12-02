@@ -3,8 +3,8 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
+  app_links_linux
   flutter_secure_storage_linux
-  gtk
   screen_retriever_linux
   sqlite3_flutter_libs
   url_launcher_linux

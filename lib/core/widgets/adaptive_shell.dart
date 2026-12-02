@@ -24,10 +24,10 @@ typedef _Destination = ({
 
 const _primaryDestinations = <_Destination>[
   (
-    path: '/day',
-    icon: Icons.calendar_today_outlined,
-    selectedIcon: Icons.calendar_today,
-    label: 'Day',
+    path: '/home',
+    icon: Icons.dashboard_outlined,
+    selectedIcon: Icons.dashboard,
+    label: '计划',
   ),
   (
     path: '/inbox',
@@ -139,9 +139,12 @@ class AdaptiveShell extends ConsumerWidget {
   /// secondary or unknown route.
   int? _primaryIndex(BuildContext context) {
     final location = GoRouterState.of(context).uri.path;
-    // Week is a Planner sub-view, so both shells keep Day selected while the
-    // existing Day/Week switcher controls the actual routed view.
-    if (location.startsWith('/week')) return 0;
+    // Week and the original timeline are sub-views of the custom plan home.
+    if (location.startsWith('/week') ||
+        location.startsWith('/day') ||
+        location.startsWith('/home')) {
+      return 0;
+    }
     for (var i = 0; i < _primaryDestinations.length; i++) {
       if (location.startsWith(_primaryDestinations[i].path)) return i;
     }
@@ -205,7 +208,7 @@ class AdaptiveShell extends ConsumerWidget {
                   semanticLabel: 'Home',
                 ),
               ),
-              onPressed: () => _navigate(context, '/day'),
+              onPressed: () => _navigate(context, '/home'),
             ),
           ),
           trailing: collapsed

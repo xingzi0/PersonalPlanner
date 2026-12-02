@@ -12,7 +12,7 @@ on:
         options: [both, windows, macos]
         default: both
   push:
-    branches: [desktop-port]
+    branches: [desktop-port, custom-plan]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
