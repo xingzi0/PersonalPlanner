@@ -296,6 +296,8 @@ class CustomSummary {
 
 class CustomPlanColors {
   final int header;
+  /// 四个面板共用的统一颜色；为空字符串以外的旧数据回退到原面板色。
+  final int? panel;
   final int dayAction;
   final int dayAchievement;
   final int weekAction;
@@ -307,6 +309,7 @@ class CustomPlanColors {
 
   const CustomPlanColors({
     this.header = 0xFFE8EAF6,
+    this.panel,
     this.dayAction = 0xFFF3F6FF,
     this.dayAchievement = 0xFFE8F5E9,
     this.weekAction = 0xFFFFF4E0,
@@ -319,6 +322,7 @@ class CustomPlanColors {
 
   CustomPlanColors copyWith({
     int? header,
+    int? panel,
     int? dayAction,
     int? dayAchievement,
     int? weekAction,
@@ -329,6 +333,7 @@ class CustomPlanColors {
     int? weekOnceTask,
   }) => CustomPlanColors(
     header: header ?? this.header,
+    panel: panel ?? this.panel,
     dayAction: dayAction ?? this.dayAction,
     dayAchievement: dayAchievement ?? this.dayAchievement,
     weekAction: weekAction ?? this.weekAction,
@@ -340,6 +345,8 @@ class CustomPlanColors {
   );
 
   Color get headerColor => Color(header);
+  /// 四个面板统一使用的颜色；未设置时回退到旧的日行动面板色。
+  Color get panelColor => Color(panel ?? dayAction);
   Color get dayActionColor => Color(dayAction);
   Color get dayAchievementColor => Color(dayAchievement);
   Color get weekActionColor => Color(weekAction);
@@ -358,6 +365,7 @@ class CustomPlanColors {
 
   Map<String, dynamic> toJson() => {
     'header': header,
+    'panel': panel,
     'dayAction': dayAction,
     'dayAchievement': dayAchievement,
     'weekAction': weekAction,
@@ -371,6 +379,7 @@ class CustomPlanColors {
   factory CustomPlanColors.fromJson(Map<String, dynamic> json) =>
       CustomPlanColors(
         header: json['header'] as int? ?? 0xFFE8EAF6,
+        panel: json['panel'] as int?,
         dayAction: json['dayAction'] as int? ?? 0xFFF3F6FF,
         dayAchievement: json['dayAchievement'] as int? ?? 0xFFE8F5E9,
         weekAction: json['weekAction'] as int? ?? 0xFFFFF4E0,

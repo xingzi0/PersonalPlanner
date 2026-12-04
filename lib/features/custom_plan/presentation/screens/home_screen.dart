@@ -258,16 +258,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  Future<void> _pickTaskColor(String key, Color current) async {
+  Future<void> _pickColor({
+    required String key,
+    required Color current,
+    required bool isPanel,
+  }) async {
     final picked = await showColorPicker(
       context: context,
       initialColor: current,
       title: '选择颜色',
     );
     if (picked == null) return;
-    await ref
-        .read(customPlanProvider.notifier)
-        .setTaskColor(key, picked.value);
+    final notifier = ref.read(customPlanProvider.notifier);
+    if (isPanel) {
+      await notifier.setPanelColor(key, picked.value);
+    } else {
+      await notifier.setTaskColor(key, picked.value);
+    }
   }
 
   void _showColorSettings(CustomPlanData data) {
@@ -280,22 +287,41 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('任务颜色'),
+        title: const Text('颜色设置'),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                '任务条与对应成就使用同一颜色',
-                style: TextStyle(fontSize: 12, color: Colors.grey),
+                '面板颜色（四个面板统一）',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 2),
+              _TaskColorRow(
+                label: '面板背景',
+                color: data.colors.panelColor,
+                onPick: () => _pickColor(
+                  key: 'panel',
+                  current: data.colors.panelColor,
+                  isPanel: true,
+                ),
+              ),
+              const Divider(height: 12),
+              const Text(
+                '任务颜色（任务条与对应成就使用同一颜色）',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+              ),
+              const SizedBox(height: 2),
               for (final entry in entries)
                 _TaskColorRow(
                   label: entry.$1,
                   color: entry.$3,
-                  onPick: () => _pickTaskColor(entry.$2, entry.$3),
+                  onPick: () => _pickColor(
+                    key: entry.$2,
+                    current: entry.$3,
+                    isPanel: false,
+                  ),
                 ),
             ],
           ),
@@ -519,7 +545,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }).toList();
     return _panel(
       title: '日行动',
-      color: data.colors.dayActionColor,
+      color: data.colors.panelColor,
       action: _InlineCreate(
         expanded: _expanded.contains('day'),
         onToggle: () => _toggleExpanded('day'),
@@ -579,7 +605,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
     return _panel(
       title: '今日成就',
-      color: data.colors.dayAchievementColor,
+      color: data.colors.panelColor,
       child: records.isEmpty
           ? const Center(child: Text('今天还没有已完成的任务'))
           : ReorderableListView.builder(
@@ -633,7 +659,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }).toList();
     return _panel(
       title: '周行动',
-      color: data.colors.weekActionColor,
+      color: data.colors.panelColor,
       action: _WeekInlineCreate(
         expanded: _expanded.contains('week'),
         onToggle: () => _toggleExpanded('week'),
@@ -724,7 +750,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final entries = _weekAchievementEntries(data);
     return _panel(
       title: '本周成就',
-      color: data.colors.weekAchievementColor,
+      color: data.colors.panelColor,
       child: entries.isEmpty
           ? const Center(child: Text('本周还没有成就记录'))
           : ReorderableListView.builder(

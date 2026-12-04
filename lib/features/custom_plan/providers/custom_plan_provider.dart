@@ -491,6 +491,7 @@ class CustomPlanNotifier extends AsyncNotifier<CustomPlanData> {
   }) {
     if (panel) {
       return switch (key) {
+        'panel' => colors.copyWith(panel: color),
         'header' => colors.copyWith(header: color),
         'dayAction' => colors.copyWith(dayAction: color),
         'dayAchievement' => colors.copyWith(dayAchievement: color),
