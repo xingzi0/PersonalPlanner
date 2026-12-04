@@ -277,23 +277,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ('本周单次任务', 'weekOnceTask', data.colors.weekOnceTaskColor),
       ('本周持续任务', 'weekDailyTask', data.colors.weekDailyTaskColor),
     ];
-    showModalBottomSheet<void>(
+    showDialog<void>(
       context: context,
-      isScrollControlled: true,
-      builder: (sheetContext) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('任务颜色'),
+        content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('任务颜色', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 4),
               const Text(
                 '任务条与对应成就使用同一颜色',
                 style: TextStyle(fontSize: 12, color: Colors.grey),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
               for (final entry in entries)
                 _TaskColorRow(
                   label: entry.$1,
@@ -303,6 +300,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ],
           ),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('关闭'),
+          ),
+        ],
       ),
     );
   }
