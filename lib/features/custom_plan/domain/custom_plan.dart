@@ -58,23 +58,60 @@ class CustomNote {
   final String id;
   final String body;
   final String createdAt;
+  final bool isAuto;
 
   const CustomNote({
     required this.id,
     required this.body,
     required this.createdAt,
+    this.isAuto = false,
   });
 
   Map<String, dynamic> toJson() => {
     'id': id,
     'body': body,
     'createdAt': createdAt,
+    'isAuto': isAuto,
   };
 
   factory CustomNote.fromJson(Map<String, dynamic> json) => CustomNote(
     id: json['id'] as String? ?? '',
     body: json['body'] as String? ?? '',
     createdAt: json['createdAt'] as String? ?? '',
+    isAuto: json['isAuto'] as bool? ?? false,
+  );
+}
+
+/// 面板内的手动排序位置。
+///
+/// [panel] 取值为 dayAction / dayAchievement / weekAction / weekAchievement。
+/// [crossType] 为 true 表示这是一次跨任务类型拖动，只在 [dateKey] 当天有效，
+/// 第二天凌晨 4 点后自动失效；否则日常任务一直有效，周任务只在本周有效。
+class ManualOrder {
+  final int rank;
+  final String dateKey;
+  final String weekKey;
+  final bool crossType;
+
+  const ManualOrder({
+    required this.rank,
+    required this.dateKey,
+    required this.weekKey,
+    this.crossType = false,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'rank': rank,
+    'dateKey': dateKey,
+    'weekKey': weekKey,
+    'crossType': crossType,
+  };
+
+  factory ManualOrder.fromJson(Map<String, dynamic> json) => ManualOrder(
+    rank: (json['rank'] as num?)?.toInt() ?? 0,
+    dateKey: json['dateKey'] as String? ?? '',
+    weekKey: json['weekKey'] as String? ?? '',
+    crossType: json['crossType'] as bool? ?? false,
   );
 }
 
@@ -87,6 +124,8 @@ class CustomTask {
   final bool deleted;
   final String createdAt;
   final String updatedAt;
+  /// 周行动栏里为本周持续任务单独管理的备注，与日行动备注互不相干。
+  final List<CustomNote> weekNotes;
 
   const CustomTask({
     required this.id,
@@ -97,18 +136,27 @@ class CustomTask {
     required this.deleted,
     required this.createdAt,
     required this.updatedAt,
+    this.weekNotes = const [],
   });
 
-  CustomTask copyWith({String? title, bool? deleted, String? updatedAt}) =>
-      CustomTask(
+  CustomTask copyWith({
+    String? title,
+    bool? deleted,
+    String? updatedAt,
+    String? createdDate,
+    String? weekStartDate,
+    String? createdAt,
+    List<CustomNote>? weekNotes,
+  }) => CustomTask(
         id: id,
         title: title ?? this.title,
         kind: kind,
-        createdDate: createdDate,
-        weekStartDate: weekStartDate,
+        createdDate: createdDate ?? this.createdDate,
+        weekStartDate: weekStartDate ?? this.weekStartDate,
         deleted: deleted ?? this.deleted,
-        createdAt: createdAt,
+        createdAt: createdAt ?? this.createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
+        weekNotes: weekNotes ?? this.weekNotes,
       );
 
   Map<String, dynamic> toJson() => {
@@ -120,6 +168,7 @@ class CustomTask {
     'deleted': deleted,
     'createdAt': createdAt,
     'updatedAt': updatedAt,
+    'weekNotes': weekNotes.map((note) => note.toJson()).toList(),
   };
 
   factory CustomTask.fromJson(Map<String, dynamic> json) => CustomTask(
@@ -131,6 +180,10 @@ class CustomTask {
     deleted: json['deleted'] as bool? ?? false,
     createdAt: json['createdAt'] as String? ?? '',
     updatedAt: json['updatedAt'] as String? ?? '',
+    weekNotes: (json['weekNotes'] as List<dynamic>? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .map(CustomNote.fromJson)
+        .toList(),
   );
 }
 
@@ -143,6 +196,11 @@ class CustomRecord {
   final bool deleted;
   final String createdAt;
   final String updatedAt;
+  /// 完成 / 跳过时的操作时间（UTC ISO），用于同开始时间的排序。
+  final String? actionedAt;
+  /// 完成记录的时间段，属于这次完成，不属于某条备注。
+  final String? startTime;
+  final String? endTime;
 
   const CustomRecord({
     required this.id,
@@ -153,6 +211,9 @@ class CustomRecord {
     required this.deleted,
     required this.createdAt,
     required this.updatedAt,
+    this.actionedAt,
+    this.startTime,
+    this.endTime,
   });
 
   CustomRecord copyWith({
@@ -160,6 +221,9 @@ class CustomRecord {
     List<CustomNote>? notes,
     bool? deleted,
     String? updatedAt,
+    String? actionedAt,
+    String? startTime,
+    String? endTime,
   }) => CustomRecord(
     id: id,
     taskId: taskId,
@@ -169,6 +233,9 @@ class CustomRecord {
     deleted: deleted ?? this.deleted,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
+    actionedAt: actionedAt ?? this.actionedAt,
+    startTime: startTime ?? this.startTime,
+    endTime: endTime ?? this.endTime,
   );
 
   Map<String, dynamic> toJson() => {
@@ -180,6 +247,9 @@ class CustomRecord {
     'deleted': deleted,
     'createdAt': createdAt,
     'updatedAt': updatedAt,
+    'actionedAt': actionedAt,
+    'startTime': startTime,
+    'endTime': endTime,
   };
 
   factory CustomRecord.fromJson(Map<String, dynamic> json) => CustomRecord(
@@ -194,6 +264,9 @@ class CustomRecord {
     deleted: json['deleted'] as bool? ?? false,
     createdAt: json['createdAt'] as String? ?? '',
     updatedAt: json['updatedAt'] as String? ?? '',
+    actionedAt: json['actionedAt'] as String?,
+    startTime: json['startTime'] as String?,
+    endTime: json['endTime'] as String?,
   );
 }
 
@@ -317,6 +390,8 @@ class CustomPlanData {
   final List<CustomRecord> records;
   final List<CustomSummary> summaries;
   final CustomPlanColors colors;
+  /// key 为 `panel:entityId`，value 为手动排序位置。
+  final Map<String, ManualOrder> manualOrders;
 
   const CustomPlanData({
     required this.schemaVersion,
@@ -326,19 +401,21 @@ class CustomPlanData {
     required this.records,
     required this.summaries,
     required this.colors,
+    this.manualOrders = const {},
   });
 
   factory CustomPlanData.empty({
     required String deviceId,
     required String now,
   }) => CustomPlanData(
-    schemaVersion: 1,
+    schemaVersion: 2,
     deviceId: deviceId,
     updatedAt: now,
     tasks: const [],
     records: const [],
     summaries: const [],
     colors: const CustomPlanColors(),
+    manualOrders: const {},
   );
 
   CustomPlanData copyWith({
@@ -347,6 +424,7 @@ class CustomPlanData {
     List<CustomRecord>? records,
     List<CustomSummary>? summaries,
     CustomPlanColors? colors,
+    Map<String, ManualOrder>? manualOrders,
   }) => CustomPlanData(
     schemaVersion: schemaVersion,
     deviceId: deviceId,
@@ -355,6 +433,7 @@ class CustomPlanData {
     records: records ?? this.records,
     summaries: summaries ?? this.summaries,
     colors: colors ?? this.colors,
+    manualOrders: manualOrders ?? this.manualOrders,
   );
 
   Map<String, dynamic> toJson() => {
@@ -365,6 +444,8 @@ class CustomPlanData {
     'records': records.map((record) => record.toJson()).toList(),
     'summaries': summaries.map((summary) => summary.toJson()).toList(),
     'colors': colors.toJson(),
+    'manualOrders':
+        manualOrders.map((key, value) => MapEntry(key, value.toJson())),
   };
 
   factory CustomPlanData.fromJson(Map<String, dynamic> json) {
@@ -390,6 +471,13 @@ class CustomPlanData {
       colors: json['colors'] is Map<String, dynamic>
           ? CustomPlanColors.fromJson(json['colors'] as Map<String, dynamic>)
           : const CustomPlanColors(),
+      manualOrders: (json['manualOrders'] as Map<String, dynamic>? ?? {})
+          .map(
+            (key, value) => MapEntry(
+              key,
+              ManualOrder.fromJson(value as Map<String, dynamic>),
+            ),
+          ),
     );
   }
 
@@ -444,4 +532,14 @@ class CustomPlanTime {
     final end = start.add(const Duration(days: 6));
     return '${dateKeyOf(start)} ~ ${dateKeyOf(end)}';
   }
+
+  /// 某个日期是否已经过了次日 4 点。
+  static bool isEnded(String dateKey, [DateTime? now]) =>
+      dateKey.compareTo(CustomPlanTime.dateKey(now)) < 0;
+
+  static String shiftDate(String dateKey, int days) =>
+      dateKeyOf(parseDate(dateKey).add(Duration(days: days)));
+
+  static String nextWeek(String weekKey) =>
+      dateKeyOf(parseDate(weekKey).add(const Duration(days: 7)));
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../domain/custom_plan.dart';
+import '../../domain/custom_plan_sort.dart';
 import '../../providers/custom_plan_provider.dart';
 import '../widgets/note_manager_dialog.dart';
 import 'summary_dialog.dart';
@@ -50,96 +51,50 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     });
   }
 
-  CustomRecord? _recordFor(
-    CustomPlanData data,
-    String taskId,
-    String slotDate,
-  ) {
-    for (final record in data.records) {
-      if (!record.deleted &&
-          record.taskId == taskId &&
-          record.slotDate == slotDate) {
-        return record;
-      }
-    }
-    return null;
-  }
+  CustomRecord? _recordFor(CustomPlanData data, String taskId, String slotDate) =>
+      CustomPlanSort.recordFor(data, taskId, slotDate);
 
-  CustomRecord? _recordForTaskInWeek(
+  CustomRecord? _recordInWeek(
     CustomPlanData data,
     String taskId,
     String weekKey,
-  ) {
-    final dates = CustomPlanTime.datesOfWeek(weekKey);
-    for (final record in data.records) {
-      if (!record.deleted &&
-          record.taskId == taskId &&
-          dates.contains(record.slotDate)) {
-        return record;
-      }
-    }
-    return null;
-  }
+  ) =>
+      CustomPlanSort.recordInWeek(data, taskId, weekKey);
 
   List<CustomTask> _dayTasks(
     CustomPlanData data,
     String dateKey, {
     bool includeDeleted = false,
-  }) {
-    final weekKey = CustomPlanTime.weekKeyForDate(dateKey);
-    return data.tasks.where((task) => includeDeleted || !task.deleted).where((
-      task,
-    ) {
-      return switch (task.kind) {
-        CustomTaskKind.daily => task.createdDate.compareTo(dateKey) <= 0,
-        CustomTaskKind.day => task.createdDate == dateKey,
-        CustomTaskKind.weekDaily =>
-          task.weekStartDate == weekKey &&
-              task.createdDate.compareTo(dateKey) <= 0,
-        CustomTaskKind.weekOnce => false,
-      };
-    }).toList()..sort((a, b) => a.kind.index.compareTo(b.kind.index));
-  }
+  }) =>
+      CustomPlanSort.dayTasks(data, dateKey, includeDeleted: includeDeleted);
 
   List<CustomTask> _weekTasks(
     CustomPlanData data,
     String weekKey, {
     bool includeDeleted = false,
   }) =>
-      data.tasks
-          .where((task) => includeDeleted || !task.deleted)
-          .where(
-            (task) =>
-                task.weekStartDate == weekKey &&
-                (task.kind == CustomTaskKind.weekOnce ||
-                    task.kind == CustomTaskKind.weekDaily),
-          )
-          .toList()
-        ..sort((a, b) => a.kind.index.compareTo(b.kind.index));
+      CustomPlanSort.weekTasks(data, weekKey, includeDeleted: includeDeleted);
 
-  int _outcomeCount(
-    CustomPlanData data,
-    String weekKey,
-    CustomTaskKind kind,
-    CustomOutcome outcome,
-  ) {
-    final dates = CustomPlanTime.datesOfWeek(weekKey);
-    var count = 0;
-    for (final date in dates) {
-      for (final task in _dayTasks(data, date, includeDeleted: true)) {
-        if (task.kind != kind) continue;
-        final record = _recordFor(data, task.id, date);
-        final value = record?.outcome ?? CustomOutcome.pending;
-        if (value == outcome) count++;
-      }
+  CustomTask? _taskById(CustomPlanData data, String taskId) {
+    for (final task in data.tasks) {
+      if (task.id == taskId) return task;
     }
-    return count;
+    return null;
+  }
+
+  String? _normalizeTime(String value) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return null;
+    final match = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(trimmed);
+    if (match == null) return null;
+    final hour = int.parse(match.group(1)!);
+    final minute = int.parse(match.group(2)!);
+    if (hour > 23 || minute > 59) return null;
+    return '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
   }
 
   Future<void> _showCreateDialog(CustomTaskKind kind) async {
     final controller = TextEditingController();
-    final dateKey = _dateKey;
-    final weekKey = _weekKey;
     final result = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -163,13 +118,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ),
     );
     if (result != true || !mounted) return;
-    await ref
-        .read(customPlanProvider.notifier)
-        .addTask(
+    await ref.read(customPlanProvider.notifier).addTask(
           title: controller.text,
           kind: kind,
-          dateKey: dateKey,
-          weekKey: weekKey,
+          dateKey: _dateKey,
+          weekKey: _weekKey,
         );
   }
 
@@ -179,15 +132,157 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     CustomOutcome outcome,
   ) async {
     final controller = TextEditingController();
-    final result = await showDialog<bool>(
+    final startController = TextEditingController();
+    final endController = TextEditingController();
+    final isCompleted = outcome == CustomOutcome.completed;
+    final isSkipped = outcome == CustomOutcome.skipped;
+    final canPostpone = isSkipped &&
+        (task.kind == CustomTaskKind.day ||
+            task.kind == CustomTaskKind.weekOnce);
+    final postponeLabel = task.kind == CustomTaskKind.weekOnce
+        ? '顺延至下周'
+        : '顺延至明日';
+
+    final result = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('${outcome.label}：${task.title}'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (isCompleted) ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: startController,
+                        decoration: const InputDecoration(
+                          labelText: '开始 HH:mm',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: endController,
+                        decoration: const InputDecoration(
+                          labelText: '结束 HH:mm',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+              ],
+              TextField(
+                controller: controller,
+                autofocus: !isCompleted,
+                maxLines: 3,
+                decoration: const InputDecoration(hintText: '备注（可留空）'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, 'cancel'),
+            child: const Text('取消'),
+          ),
+          if (canPostpone)
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, 'postpone'),
+              child: Text(postponeLabel),
+            ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, 'confirm'),
+            child: Text(outcome.label),
+          ),
+        ],
+      ),
+    );
+    if (result == null || result == 'cancel' || !mounted) return;
+    final notifier = ref.read(customPlanProvider.notifier);
+    if (result == 'postpone') {
+      await notifier.postponeTask(
+        taskId: task.id,
+        slotDate: slotDate,
+        autoNoteText: postponeLabel,
+      );
+      return;
+    }
+    String? startTime;
+    String? endTime;
+    if (isCompleted) {
+      startTime = _normalizeTime(startController.text);
+      endTime = _normalizeTime(endController.text);
+      if (startController.text.trim().isNotEmpty && startTime == null) return;
+      if (endController.text.trim().isNotEmpty && endTime == null) return;
+    }
+    await notifier.setOutcome(
+      taskId: task.id,
+      slotDate: slotDate,
+      outcome: outcome,
+      note: controller.text,
+      startTime: startTime,
+      endTime: endTime,
+    );
+  }
+
+  Future<void> _showNoteManager(
+    CustomTask task,
+    String slotDate, {
+    required bool canAddNote,
+    bool canEditTime = false,
+    CustomRecord? record,
+  }) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => NoteManagerDialog(
+        taskId: task.id,
+        slotDate: slotDate,
+        taskTitle: task.title,
+        notes: record?.notes ?? const [],
+        canAddNote: canAddNote,
+        canEditTime: canEditTime,
+        startTime: record?.startTime,
+        endTime: record?.endTime,
+      ),
+    );
+  }
+
+  Future<void> _showTaskNoteManager(CustomTask task) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => NoteManagerDialog(
+        taskId: task.id,
+        slotDate: _dateKey,
+        taskTitle: task.title,
+        notes: task.weekNotes,
+        canAddNote: true,
+        weekTaskId: task.id,
+      ),
+    );
+  }
+
+  Future<void> _showCustomColorDialog(String key, int current) async {
+    final controller = TextEditingController(
+      text: '#${current.toRadixString(16).padLeft(8, '0').toUpperCase()}',
+    );
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('自定义颜色'),
         content: TextField(
           controller: controller,
           autofocus: true,
-          maxLines: 3,
-          decoration: const InputDecoration(hintText: '备注（可留空）'),
+          decoration: const InputDecoration(
+            labelText: '颜色值，如 #FF5C6BC0',
+            border: OutlineInputBorder(),
+          ),
         ),
         actions: [
           TextButton(
@@ -196,20 +291,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(outcome.label),
+            child: const Text('保存'),
           ),
         ],
       ),
     );
-    if (result != true || !mounted) return;
-    await ref
-        .read(customPlanProvider.notifier)
-        .setOutcome(
-          taskId: task.id,
-          slotDate: slotDate,
-          outcome: outcome,
-          note: controller.text,
-        );
+    if (saved != true) return;
+    var text = controller.text.trim().replaceFirst('#', '');
+    if (text.length == 6) text = 'FF$text';
+    if (text.length != 8) return;
+    final value = int.tryParse(text, radix: 16);
+    if (value == null) return;
+    await ref.read(customPlanProvider.notifier).setTaskColor(key, value);
   }
 
   void _showColorSettings(CustomPlanData data) {
@@ -240,22 +333,52 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
               const SizedBox(height: 12),
               _ColorSection(
-                title: '任务颜色',
+                title: '任务颜色（同时用于对应成就）',
                 entries: [
                   ('日常任务', 'dailyTask', data.colors.dailyTask),
                   ('今日任务', 'dayTask', data.colors.dayTask),
                   ('本周持续任务', 'weekDailyTask', data.colors.weekDailyTask),
                   ('本周单次任务', 'weekOnceTask', data.colors.weekOnceTask),
                 ],
+                allowCustom: true,
                 onChanged: (key, color) => ref
                     .read(customPlanProvider.notifier)
                     .setTaskColor(key, color),
+                onCustom: _showCustomColorDialog,
               ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  void _onReorder<T>({
+    required String panel,
+    required List<T> items,
+    required int oldIndex,
+    required int newIndex,
+    required String Function(T item) id,
+    required String Function(T item) kind,
+  }) {
+    var target = newIndex;
+    if (target > oldIndex) target -= 1;
+    if (target == oldIndex || target < 0 || target >= items.length) return;
+    final dragged = items[oldIndex];
+    final crossType = kind(dragged) != kind(items[target]);
+    final isWeekTask = kind(dragged) == CustomTaskKind.weekOnce.wireName ||
+        kind(dragged) == CustomTaskKind.weekDaily.wireName ||
+        kind(dragged) == 'weekAchievement';
+    final dateKey = _dateKey;
+    final weekKey = crossType || isWeekTask ? _weekKey : '*';
+    ref.read(customPlanProvider.notifier).setManualOrder(
+          panel: panel,
+          entityId: id(dragged),
+          rank: target,
+          crossType: crossType,
+          dateKey: dateKey,
+          weekKey: weekKey,
+        );
   }
 
   @override
@@ -278,9 +401,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Widget _buildHome(CustomPlanData data) {
-    final colors = data.colors;
     return Container(
-      color: colors.headerColor.withOpacity(0.18),
+      color: data.colors.headerColor.withOpacity(0.18),
       child: Column(
         children: [
           _buildTopBar(data),
@@ -449,29 +571,43 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ),
       child: tasks.isEmpty
           ? const Center(child: Text('没有待处理的日行动'))
-          : ListView.builder(
+          : ReorderableListView.builder(
               itemCount: tasks.length,
+              onReorder: (oldIndex, newIndex) => _onReorder(
+                panel: CustomPlanSort.dayAction,
+                items: tasks,
+                oldIndex: oldIndex,
+                newIndex: newIndex,
+                id: (task) => task.id,
+                kind: (task) => task.kind.wireName,
+              ),
               itemBuilder: (context, index) {
                 final task = tasks[index];
-                return _taskTile(
-                  task: task,
-                  color: data.colors.taskColor(task.kind),
-                  subtitle: CustomOutcome.pending.label,
-                  notes: const [],
-                  onComplete: () => _showOutcomeDialog(
-                    task,
-                    _dateKey,
-                    CustomOutcome.completed,
+                return KeyedSubtree(
+                  key: ValueKey(task.id),
+                  child: _taskTile(
+                    task: task,
+                    color: data.colors.taskColor(task.kind),
+                    subtitle: '待处理',
+                    notes: const [],
+                    onComplete: () => _showOutcomeDialog(
+                      task,
+                      _dateKey,
+                      CustomOutcome.completed,
+                    ),
+                    onSkip: () => _showOutcomeDialog(
+                      task,
+                      _dateKey,
+                      CustomOutcome.skipped,
+                    ),
+                    onManageNotes: () => _showNoteManager(
+                      task,
+                      _dateKey,
+                      canAddNote: true,
+                    ),
+                    onDelete: () =>
+                        ref.read(customPlanProvider.notifier).deleteTask(task.id),
                   ),
-                  onSkip: () =>
-                      _showOutcomeDialog(task, _dateKey, CustomOutcome.skipped),
-                  onManageNotes: () => _showNoteManager(
-                    task,
-                    _dateKey,
-                    canAddNote: false,
-                  ),
-                  onDelete: () =>
-                      ref.read(customPlanProvider.notifier).deleteTask(task.id),
                 );
               },
             ),
@@ -479,39 +615,52 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Widget _dayAchievementPanel(CustomPlanData data) {
-    final completedIds = data.records
-        .where(
-          (record) =>
-              !record.deleted &&
-              record.slotDate == _dateKey &&
-              record.outcome == CustomOutcome.completed,
-        )
-        .map((record) => record.taskId)
-        .toSet();
-    final tasks = _dayTasks(
+    final records = CustomPlanSort.dayRecords(
       data,
       _dateKey,
-      includeDeleted: true,
-    ).where((task) => completedIds.contains(task.id)).toList();
+      CustomOutcome.completed,
+    );
     return _panel(
       title: '今日成就',
       color: data.colors.dayAchievementColor,
-      child: tasks.isEmpty
+      child: records.isEmpty
           ? const Center(child: Text('今天还没有已完成的任务'))
-          : ListView.builder(
-              itemCount: tasks.length,
+          : ReorderableListView.builder(
+              itemCount: records.length,
+              onReorder: (oldIndex, newIndex) => _onReorder(
+                panel: CustomPlanSort.dayAchievement,
+                items: records,
+                oldIndex: oldIndex,
+                newIndex: newIndex,
+                id: (record) => record.id,
+                kind: (record) =>
+                    _taskById(data, record.taskId)?.kind.wireName ?? 'day',
+              ),
               itemBuilder: (context, index) {
-                final task = tasks[index];
-                final record = _recordFor(data, task.id, _dateKey);
-                return _taskTile(
-                  task: task,
-                  color: data.colors.taskColor(task.kind),
-                  subtitle: '已完成',
-                  notes: record?.notes ?? const [],
-                  onManageNotes: () => _showNoteManager(
-                    task,
-                    _dateKey,
-                    canAddNote: true,
+                final record = records[index];
+                final task = _taskById(data, record.taskId);
+                if (task == null) return const SizedBox.shrink();
+                final timeLabel = record.startTime == null
+                    ? null
+                    : '${record.startTime}--${record.endTime ?? ''}';
+                return KeyedSubtree(
+                  key: ValueKey(record.id),
+                  child: _taskTile(
+                    task: task,
+                    color: data.colors.taskColor(task.kind),
+                    subtitle: '已完成',
+                    timeLabel: timeLabel,
+                    notes: record.notes,
+                    onManageNotes: () => _showNoteManager(
+                      task,
+                      _dateKey,
+                      canAddNote: true,
+                      canEditTime: true,
+                      record: record,
+                    ),
+                    onDeleteRecord: () => ref
+                        .read(customPlanProvider.notifier)
+                        .deleteRecord(record.id),
                   ),
                 );
               },
@@ -522,7 +671,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget _weekActionPanel(CustomPlanData data) {
     final tasks = _weekTasks(data, _weekKey).where((task) {
       if (task.kind == CustomTaskKind.weekDaily) return true;
-      final outcome = _recordForTaskInWeek(data, task.id, _weekKey)?.outcome;
+      final outcome = _recordInWeek(data, task.id, _weekKey)?.outcome;
       return outcome == null || outcome == CustomOutcome.pending;
     }).toList();
     return _panel(
@@ -536,126 +685,149 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ),
       child: tasks.isEmpty
           ? const Center(child: Text('这一周还没有周行动'))
-          : ListView.builder(
+          : ReorderableListView.builder(
               itemCount: tasks.length,
+              onReorder: (oldIndex, newIndex) => _onReorder(
+                panel: CustomPlanSort.weekAction,
+                items: tasks,
+                oldIndex: oldIndex,
+                newIndex: newIndex,
+                id: (task) => task.id,
+                kind: (task) => task.kind.wireName,
+              ),
               itemBuilder: (context, index) {
                 final task = tasks[index];
                 final isOnce = task.kind == CustomTaskKind.weekOnce;
                 final onceRecord = isOnce
-                    ? _recordForTaskInWeek(data, task.id, _weekKey)
+                    ? _recordInWeek(data, task.id, _weekKey)
                     : null;
                 final onceSlot = onceRecord?.slotDate ??
                     CustomPlanTime.datesOfWeek(_weekKey).first;
-                return _taskTile(
-                  task: task,
-                  color: data.colors.taskColor(task.kind),
-                  subtitle: isOnce ? CustomOutcome.pending.label : '仅在日行动栏操作',
-                  notes: onceRecord?.notes ?? const [],
-                  onComplete: isOnce
-                      ? () => _showOutcomeDialog(
-                          task,
-                          _dateKey,
-                          CustomOutcome.completed,
-                        )
-                      : null,
-                  onSkip: isOnce
-                      ? () => _showOutcomeDialog(
-                          task,
-                          _dateKey,
-                          CustomOutcome.skipped,
-                        )
-                      : null,
-                  onManageNotes: isOnce
-                      ? () => _showNoteManager(
-                          task,
-                          onceSlot,
-                          canAddNote: true,
-                        )
-                      : null,
-                  onDelete: () =>
-                      ref.read(customPlanProvider.notifier).deleteTask(task.id),
+                return KeyedSubtree(
+                  key: ValueKey(task.id),
+                  child: _taskTile(
+                    task: task,
+                    color: data.colors.taskColor(task.kind),
+                    subtitle: isOnce ? '待处理' : '',
+                    notes: isOnce ? onceRecord?.notes ?? const [] : task.weekNotes,
+                    onComplete: isOnce
+                        ? () => _showOutcomeDialog(
+                              task,
+                              onceSlot,
+                              CustomOutcome.completed,
+                            )
+                        : null,
+                    onSkip: isOnce
+                        ? () => _showOutcomeDialog(
+                              task,
+                              onceSlot,
+                              CustomOutcome.skipped,
+                            )
+                        : null,
+                    onManageNotes: isOnce
+                        ? () => _showNoteManager(
+                              task,
+                              onceSlot,
+                              canAddNote: true,
+                              record: onceRecord,
+                            )
+                        : () => _showTaskNoteManager(task),
+                    onDelete: () =>
+                        ref.read(customPlanProvider.notifier).deleteTask(task.id),
+                  ),
                 );
               },
             ),
     );
   }
 
+  List<WeekAchievementEntry> _weekAchievementEntries(CustomPlanData data) {
+    final entries = <WeekAchievementEntry>[];
+    final orderedWeekTasks = _weekTasks(data, _weekKey, includeDeleted: true);
+    for (final task in orderedWeekTasks) {
+      if (task.kind != CustomTaskKind.weekOnce) continue;
+      final record = _recordInWeek(data, task.id, _weekKey);
+      if (record != null && record.outcome == CustomOutcome.completed) {
+        entries.add(WeekAchievementEntry.record(record));
+      }
+    }
+    for (final kind in [
+      CustomTaskKind.weekDaily,
+      CustomTaskKind.daily,
+    ]) {
+      for (final task in CustomPlanSort.statsTasks(data, _weekKey, kind)) {
+        final stats = CustomPlanSort.statsForTask(data, task, _weekKey);
+        if (stats.total > 0) entries.add(WeekAchievementEntry.stats(task));
+      }
+    }
+    return entries;
+  }
+
   Widget _weekAchievementPanel(CustomPlanData data) {
-    final completedWeekTasks = _weekTasks(data, _weekKey, includeDeleted: true)
-        .where((task) {
-          return task.kind == CustomTaskKind.weekOnce &&
-              _recordForTaskInWeek(data, task.id, _weekKey)?.outcome ==
-                  CustomOutcome.completed;
-        })
-        .toList();
+    final entries = _weekAchievementEntries(data);
     return _panel(
       title: '本周成就',
       color: data.colors.weekAchievementColor,
-      child: ListView(
-        children: [
-          _StatsRow(
-            label: '日常任务',
-            completed: _outcomeCount(
-              data,
-              _weekKey,
-              CustomTaskKind.daily,
-              CustomOutcome.completed,
-            ),
-            skipped: _outcomeCount(
-              data,
-              _weekKey,
-              CustomTaskKind.daily,
-              CustomOutcome.skipped,
-            ),
-            pending: _outcomeCount(
-              data,
-              _weekKey,
-              CustomTaskKind.daily,
-              CustomOutcome.pending,
-            ),
-          ),
-          _StatsRow(
-            label: '本周持续任务',
-            completed: _outcomeCount(
-              data,
-              _weekKey,
-              CustomTaskKind.weekDaily,
-              CustomOutcome.completed,
-            ),
-            skipped: _outcomeCount(
-              data,
-              _weekKey,
-              CustomTaskKind.weekDaily,
-              CustomOutcome.skipped,
-            ),
-            pending: _outcomeCount(
-              data,
-              _weekKey,
-              CustomTaskKind.weekDaily,
-              CustomOutcome.pending,
-            ),
-          ),
-          const Divider(),
-          if (completedWeekTasks.isEmpty)
-            const ListTile(title: Text('本周还没有已完成的一次性任务'))
-          else
-            for (final task in completedWeekTasks)
-              _taskTile(
-                task: task,
-                color: data.colors.taskColor(task.kind),
-                subtitle: '已完成',
-                notes:
-                    _recordForTaskInWeek(data, task.id, _weekKey)?.notes ??
-                    const [],
-                onManageNotes: () => _showNoteManager(
-                  task,
-                  _recordForTaskInWeek(data, task.id, _weekKey)?.slotDate ??
-                      CustomPlanTime.datesOfWeek(_weekKey).first,
-                  canAddNote: true,
-                ),
+      child: entries.isEmpty
+          ? const Center(child: Text('本周还没有成就记录'))
+          : ReorderableListView.builder(
+              itemCount: entries.length,
+              onReorder: (oldIndex, newIndex) => _onReorder(
+                panel: CustomPlanSort.weekAchievement,
+                items: entries,
+                oldIndex: oldIndex,
+                newIndex: newIndex,
+                id: (entry) => entry.id,
+                kind: (entry) => entry.record != null
+                    ? (_taskById(data, entry.record!.taskId)?.kind.wireName ??
+                        'weekOnce')
+                    : 'stats',
               ),
-        ],
-      ),
+              itemBuilder: (context, index) {
+                final entry = entries[index];
+                if (entry.record != null) {
+                  final record = entry.record!;
+                  final task = _taskById(data, record.taskId);
+                  if (task == null) return const SizedBox.shrink();
+                  final timeLabel = record.startTime == null
+                      ? null
+                      : '${record.startTime}--${record.endTime ?? ''}';
+                  return KeyedSubtree(
+                    key: ValueKey(entry.id),
+                    child: _taskTile(
+                      task: task,
+                      color: data.colors.taskColor(task.kind),
+                      subtitle: '已完成',
+                      timeLabel: timeLabel,
+                      notes: record.notes,
+                      onManageNotes: () => _showNoteManager(
+                        task,
+                        record.slotDate,
+                        canAddNote: true,
+                        canEditTime: true,
+                        record: record,
+                      ),
+                      onDeleteRecord: () => ref
+                          .read(customPlanProvider.notifier)
+                          .deleteRecord(record.id),
+                    ),
+                  );
+                }
+                final task = entry.statsTask!;
+                final stats = CustomPlanSort.statsForTask(data, task, _weekKey);
+                return KeyedSubtree(
+                  key: ValueKey(entry.id),
+                  child: _StatsRow(
+                    label: '${task.kind.label}："${task.title}"',
+                    color: data.colors.taskColor(task.kind),
+                    completed: stats.completed,
+                    skipped: stats.skipped,
+                    pending: stats.pending,
+                    total: stats.total,
+                  ),
+                );
+              },
+            ),
     );
   }
 
@@ -664,13 +836,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     required Color color,
     required String subtitle,
     required List<CustomNote> notes,
+    String? timeLabel,
     VoidCallback? onComplete,
     VoidCallback? onSkip,
     VoidCallback? onManageNotes,
     VoidCallback? onDelete,
+    VoidCallback? onDeleteRecord,
   }) {
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      color: color.withOpacity(0.16),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -683,11 +858,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(task.title),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: const TextStyle(fontSize: 12, color: Colors.grey),
-                  ),
+                  if (timeLabel != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      timeLabel,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                  if (subtitle.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
+                  ],
                   for (final note in notes) ...[
                     const SizedBox(height: 2),
                     Text(
@@ -702,7 +889,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           if (onComplete != null ||
               onSkip != null ||
               onManageNotes != null ||
-              onDelete != null)
+              onDelete != null ||
+              onDeleteRecord != null)
             PopupMenuButton<String>(
               onSelected: (value) {
                 switch (value) {
@@ -718,6 +906,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   case 'delete':
                     onDelete?.call();
                     break;
+                  case 'deleteRecord':
+                    onDeleteRecord?.call();
+                    break;
                 }
               },
               itemBuilder: (context) => [
@@ -729,28 +920,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   const PopupMenuItem(value: 'notes', child: Text('管理备注')),
                 if (onDelete != null)
                   const PopupMenuItem(value: 'delete', child: Text('删除任务')),
+                if (onDeleteRecord != null)
+                  const PopupMenuItem(
+                    value: 'deleteRecord',
+                    child: Text('删除记录'),
+                  ),
               ],
             ),
         ],
-      ),
-    );
-  }
-
-  Future<void> _showNoteManager(
-    CustomTask task,
-    String slotDate, {
-    required bool canAddNote,
-  }) async {
-    final data = ref.read(customPlanProvider).value;
-    final record = data == null ? null : _recordFor(data, task.id, slotDate);
-    await showDialog<void>(
-      context: context,
-      builder: (_) => NoteManagerDialog(
-        taskId: task.id,
-        slotDate: slotDate,
-        taskTitle: task.title,
-        notes: record?.notes ?? const [],
-        canAddNote: canAddNote,
       ),
     );
   }
@@ -813,9 +990,15 @@ class _WeekInlineCreate extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        FilledButton.tonal(onPressed: onDaily, child: const Text('创建本周持续任务')),
+        FilledButton.tonal(
+          onPressed: onDaily,
+          child: const Text('创建本周持续任务'),
+        ),
         const SizedBox(width: 6),
-        FilledButton.tonal(onPressed: onOnce, child: const Text('创建本周单次任务')),
+        FilledButton.tonal(
+          onPressed: onOnce,
+          child: const Text('创建本周单次任务'),
+        ),
         IconButton(icon: const Icon(Icons.close), onPressed: onToggle),
       ],
     );
@@ -824,34 +1007,62 @@ class _WeekInlineCreate extends StatelessWidget {
 
 class _StatsRow extends StatelessWidget {
   final String label;
+  final Color color;
   final int completed;
   final int skipped;
   final int pending;
+  final int total;
 
   const _StatsRow({
     required this.label,
+    required this.color,
     required this.completed,
     required this.skipped,
     required this.pending,
+    required this.total,
   });
 
   @override
-  Widget build(BuildContext context) => ListTile(
-    dense: true,
-    title: Text(label),
-    subtitle: Text('完成 $completed · 跳过 $skipped · 未完成 $pending'),
-  );
+  Widget build(BuildContext context) => Card(
+        margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        color: color.withOpacity(0.16),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            children: [
+              Container(width: 6, color: color),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label),
+                    Text(
+                      '已完成：$completed/$total · 跳过：$skipped/$total · 未完成：$pending/$total',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
 }
 
 class _ColorSection extends StatelessWidget {
   final String title;
   final List<(String, String, int)> entries;
   final void Function(String key, int color) onChanged;
+  final bool allowCustom;
+  final Future<void> Function(String key, int color)? onCustom;
 
   const _ColorSection({
     required this.title,
     required this.entries,
     required this.onChanged,
+    this.allowCustom = false,
+    this.onCustom,
   });
 
   @override
@@ -864,7 +1075,7 @@ class _ColorSection extends StatelessWidget {
           dense: true,
           title: Text(entry.$1),
           trailing: SizedBox(
-            width: 220,
+            width: 260,
             child: Wrap(
               alignment: WrapAlignment.end,
               spacing: 4,
@@ -884,6 +1095,19 @@ class _ColorSection extends StatelessWidget {
                         ),
                         borderRadius: BorderRadius.circular(6),
                       ),
+                    ),
+                  ),
+                if (allowCustom && onCustom != null)
+                  InkWell(
+                    onTap: () => onCustom!(entry.$2, entry.$3),
+                    child: Container(
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        border: Border.all(color: Colors.grey),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: const Icon(Icons.colorize, size: 16),
                     ),
                   ),
               ],

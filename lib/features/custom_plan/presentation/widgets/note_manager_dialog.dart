@@ -4,16 +4,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../domain/custom_plan.dart';
 import '../../providers/custom_plan_provider.dart';
 
-/// 备注管理弹窗：追加、编辑、删除单条备注，逐条完整展示。
+/// 备注管理弹窗：追加、编辑、删除单条备注，可选管理完成记录的时间。
 ///
-/// [canAddNote] 为 false 时隐藏追加输入框（规则：当天不能给未完成任务补写备注，
-/// 但已经追加过的备注仍可编辑/删除）。
+/// 当 [weekTaskId] 不为空时，操作的是任务级的周行动备注（与日行动备注互不相干）。
 class NoteManagerDialog extends ConsumerStatefulWidget {
   final String taskId;
   final String slotDate;
   final String taskTitle;
   final List<CustomNote> notes;
   final bool canAddNote;
+  final bool canEditTime;
+  final String? startTime;
+  final String? endTime;
+  final String? weekTaskId;
 
   const NoteManagerDialog({
     super.key,
@@ -22,6 +25,10 @@ class NoteManagerDialog extends ConsumerStatefulWidget {
     required this.taskTitle,
     required this.notes,
     this.canAddNote = true,
+    this.canEditTime = false,
+    this.startTime,
+    this.endTime,
+    this.weekTaskId,
   });
 
   @override
@@ -30,21 +37,39 @@ class NoteManagerDialog extends ConsumerStatefulWidget {
 
 class _NoteManagerDialogState extends ConsumerState<NoteManagerDialog> {
   final TextEditingController _controller = TextEditingController();
+  late final TextEditingController _startController;
+  late final TextEditingController _endController;
+
+  @override
+  void initState() {
+    super.initState();
+    _startController = TextEditingController(text: widget.startTime ?? '');
+    _endController = TextEditingController(text: widget.endTime ?? '');
+  }
 
   @override
   void dispose() {
     _controller.dispose();
+    _startController.dispose();
+    _endController.dispose();
     super.dispose();
   }
+
+  bool get _isTaskNote => widget.weekTaskId != null;
 
   Future<void> _append() async {
     final text = _controller.text.trim();
     if (text.isEmpty) return;
-    await ref.read(customPlanProvider.notifier).addNote(
-          taskId: widget.taskId,
-          slotDate: widget.slotDate,
-          body: text,
-        );
+    final notifier = ref.read(customPlanProvider.notifier);
+    if (_isTaskNote) {
+      await notifier.addTaskNote(taskId: widget.weekTaskId!, body: text);
+    } else {
+      await notifier.addNote(
+        taskId: widget.taskId,
+        slotDate: widget.slotDate,
+        body: text,
+      );
+    }
     _controller.clear();
   }
 
@@ -75,12 +100,21 @@ class _NoteManagerDialogState extends ConsumerState<NoteManagerDialog> {
     if (saved != true) return;
     final text = controller.text.trim();
     if (text.isEmpty) return;
-    await ref.read(customPlanProvider.notifier).updateNote(
-          taskId: widget.taskId,
-          slotDate: widget.slotDate,
-          noteId: note.id,
-          body: text,
-        );
+    final notifier = ref.read(customPlanProvider.notifier);
+    if (_isTaskNote) {
+      await notifier.updateTaskNote(
+        taskId: widget.weekTaskId!,
+        noteId: note.id,
+        body: text,
+      );
+    } else {
+      await notifier.updateNote(
+        taskId: widget.taskId,
+        slotDate: widget.slotDate,
+        noteId: note.id,
+        body: text,
+      );
+    }
   }
 
   Future<void> _delete(CustomNote note) async {
@@ -102,15 +136,52 @@ class _NoteManagerDialogState extends ConsumerState<NoteManagerDialog> {
       ),
     );
     if (confirmed != true) return;
-    await ref.read(customPlanProvider.notifier).deleteNote(
+    final notifier = ref.read(customPlanProvider.notifier);
+    if (_isTaskNote) {
+      await notifier.deleteTaskNote(
+        taskId: widget.weekTaskId!,
+        noteId: note.id,
+      );
+    } else {
+      await notifier.deleteNote(
+        taskId: widget.taskId,
+        slotDate: widget.slotDate,
+        noteId: note.id,
+      );
+    }
+  }
+
+  String? _normalizeTime(String value) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return null;
+    final match = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(trimmed);
+    if (match == null) return null;
+    final hour = int.parse(match.group(1)!);
+    final minute = int.parse(match.group(2)!);
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+    return '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+  }
+
+  Future<void> _saveTime() async {
+    final start = _normalizeTime(_startController.text);
+    final end = _normalizeTime(_endController.text);
+    if (_startController.text.trim().isNotEmpty && start == null) return;
+    if (_endController.text.trim().isNotEmpty && end == null) return;
+    await ref.read(customPlanProvider.notifier).setRecordTime(
           taskId: widget.taskId,
           slotDate: widget.slotDate,
-          noteId: note.id,
+          startTime: start,
+          endTime: end,
         );
   }
 
   @override
   Widget build(BuildContext context) {
+    final notes = [...widget.notes]
+      ..sort((a, b) {
+        if (a.isAuto != b.isAuto) return a.isAuto ? -1 : 1;
+        return a.createdAt.compareTo(b.createdAt);
+      });
     return Dialog(
       child: SizedBox(
         width: 480,
@@ -135,7 +206,42 @@ class _NoteManagerDialogState extends ConsumerState<NoteManagerDialog> {
                 ],
               ),
               const SizedBox(height: 8),
-              if (widget.notes.isEmpty)
+              if (widget.canEditTime) ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _startController,
+                        decoration: const InputDecoration(
+                          labelText: '开始 HH:mm',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _endController,
+                        decoration: const InputDecoration(
+                          labelText: '结束 HH:mm',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: _saveTime,
+                    icon: const Icon(Icons.schedule, size: 18),
+                    label: const Text('保存时间'),
+                  ),
+                ),
+                const Divider(height: 8),
+              ],
+              if (notes.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),
                   child: Text('还没有备注', style: TextStyle(color: Colors.grey)),
@@ -145,9 +251,9 @@ class _NoteManagerDialogState extends ConsumerState<NoteManagerDialog> {
                   constraints: const BoxConstraints(maxHeight: 320),
                   child: ListView.builder(
                     shrinkWrap: true,
-                    itemCount: widget.notes.length,
+                    itemCount: notes.length,
                     itemBuilder: (context, index) {
-                      final note = widget.notes[index];
+                      final note = notes[index];
                       return Card(
                         margin: const EdgeInsets.symmetric(vertical: 4),
                         child: Padding(

@@ -88,11 +88,21 @@ class CustomPlanNotifier extends AsyncNotifier<CustomPlanData> {
     return null;
   }
 
+  CustomPlanData _replaceRecord(CustomPlanData data, CustomRecord record) {
+    final records = [
+      ...data.records.where((item) => item.id != record.id),
+      record,
+    ];
+    return data.copyWith(records: records);
+  }
+
   Future<void> setOutcome({
     required String taskId,
     required String slotDate,
     required CustomOutcome outcome,
     String? note,
+    String? startTime,
+    String? endTime,
   }) async {
     final now = _repository.nowIso();
     await _update((current) {
@@ -108,6 +118,7 @@ class CustomPlanNotifier extends AsyncNotifier<CustomPlanData> {
           ),
         );
       }
+      final isCompleted = outcome == CustomOutcome.completed;
       final record = existing == null
           ? CustomRecord(
               id: _repository.newId(),
@@ -118,13 +129,49 @@ class CustomPlanNotifier extends AsyncNotifier<CustomPlanData> {
               deleted: false,
               createdAt: now,
               updatedAt: now,
+              actionedAt: now,
+              startTime: isCompleted ? startTime : null,
+              endTime: isCompleted ? endTime : null,
             )
-          : existing.copyWith(outcome: outcome, notes: notes, updatedAt: now);
-      final records = [
-        ...current.records.where((item) => item.id != record.id),
-        record,
-      ];
-      return current.copyWith(records: records);
+          : existing.copyWith(
+              outcome: outcome,
+              notes: notes,
+              updatedAt: now,
+              actionedAt: now,
+              startTime: isCompleted ? startTime : null,
+              endTime: isCompleted ? endTime : null,
+            );
+      return _replaceRecord(current, record);
+    });
+  }
+
+  /// 彻底删除一条成就记录（含统计与备注）。
+  Future<void> deleteRecord(String recordId) async {
+    await _update(
+      (current) => current.copyWith(
+        records: current.records.where((item) => item.id != recordId).toList(),
+      ),
+    );
+  }
+
+  Future<void> setRecordTime({
+    required String taskId,
+    required String slotDate,
+    String? startTime,
+    String? endTime,
+  }) async {
+    final now = _repository.nowIso();
+    await _update((current) {
+      final existing = _findRecord(current, taskId, slotDate);
+      if (existing == null) return current;
+      return _replaceRecord(
+        current,
+        existing.copyWith(
+          startTime: startTime,
+          endTime: endTime,
+          updatedAt: now,
+        ),
+      );
     });
   }
 
@@ -157,9 +204,7 @@ class CustomPlanNotifier extends AsyncNotifier<CustomPlanData> {
         ],
         updatedAt: now,
       );
-      return current.copyWith(
-        records: [...current.records.where((item) => item.id != next.id), next],
-      );
+      return _replaceRecord(current, next);
     });
   }
 
@@ -178,16 +223,18 @@ class CustomPlanNotifier extends AsyncNotifier<CustomPlanData> {
       final notes = [
         for (final note in existing.notes)
           if (note.id == noteId)
-            CustomNote(id: note.id, body: trimmed, createdAt: note.createdAt)
+            CustomNote(
+              id: note.id,
+              body: trimmed,
+              createdAt: note.createdAt,
+              isAuto: note.isAuto,
+            )
           else
             note,
       ];
-      final next = existing.copyWith(notes: notes, updatedAt: now);
-      return current.copyWith(
-        records: [
-          ...current.records.where((item) => item.id != next.id),
-          next,
-        ],
+      return _replaceRecord(
+        current,
+        existing.copyWith(notes: notes, updatedAt: now),
       );
     });
   }
@@ -201,16 +248,202 @@ class CustomPlanNotifier extends AsyncNotifier<CustomPlanData> {
       final existing = _findRecord(current, taskId, slotDate);
       if (existing == null) return current;
       final now = _repository.nowIso();
-      final next = existing.copyWith(
-        notes: existing.notes.where((note) => note.id != noteId).toList(),
+      return _replaceRecord(
+        current,
+        existing.copyWith(
+          notes: existing.notes.where((note) => note.id != noteId).toList(),
+          updatedAt: now,
+        ),
+      );
+    });
+  }
+
+  // ---------- 周行动栏备注（与日行动备注互不相干） ----------
+
+  Future<void> addTaskNote({
+    required String taskId,
+    required String body,
+  }) async {
+    final trimmed = body.trim();
+    if (trimmed.isEmpty) return;
+    final now = _repository.nowIso();
+    await _update((current) => current.copyWith(tasks: [
+          for (final task in current.tasks)
+            if (task.id == taskId)
+              task.copyWith(
+                weekNotes: [
+                  ...task.weekNotes,
+                  CustomNote(
+                    id: _repository.newId(),
+                    body: trimmed,
+                    createdAt: now,
+                  ),
+                ],
+                updatedAt: now,
+              )
+            else
+              task,
+        ]));
+  }
+
+  Future<void> updateTaskNote({
+    required String taskId,
+    required String noteId,
+    required String body,
+  }) async {
+    final trimmed = body.trim();
+    if (trimmed.isEmpty) return;
+    await _update((current) => current.copyWith(tasks: [
+          for (final task in current.tasks)
+            if (task.id == taskId)
+              task.copyWith(
+                weekNotes: [
+                  for (final note in task.weekNotes)
+                    if (note.id == noteId)
+                      CustomNote(
+                        id: note.id,
+                        body: trimmed,
+                        createdAt: note.createdAt,
+                      )
+                    else
+                      note,
+                ],
+              )
+            else
+              task,
+        ]));
+  }
+
+  Future<void> deleteTaskNote({
+    required String taskId,
+    required String noteId,
+  }) async {
+    await _update((current) => current.copyWith(tasks: [
+          for (final task in current.tasks)
+            if (task.id == taskId)
+              task.copyWith(
+                weekNotes: task.weekNotes
+                    .where((note) => note.id != noteId)
+                    .toList(),
+              )
+            else
+              task,
+        ]));
+  }
+
+  /// 跳过并把任务顺延到明天 / 下周。
+  ///
+  /// 原日期的记录记为「跳过」，并在总结里置顶一条自动备注。
+  /// 普通备注复制到新日期，但自动备注不带到新任务栏。
+  Future<void> postponeTask({
+    required String taskId,
+    required String slotDate,
+    required String autoNoteText,
+  }) async {
+    final now = _repository.nowIso();
+    await _update((current) {
+      final task = current.tasks
+          .where((item) => item.id == taskId)
+          .firstOrNull;
+      if (task == null) return current;
+      final existing = _findRecord(current, taskId, slotDate);
+      final carriedNotes = (existing?.notes ?? const <CustomNote>[])
+          .where((note) => !note.isAuto)
+          .toList();
+      final oldRecord = (existing ??
+              CustomRecord(
+                id: _repository.newId(),
+                taskId: taskId,
+                slotDate: slotDate,
+                outcome: CustomOutcome.pending,
+                notes: const [],
+                deleted: false,
+                createdAt: now,
+                updatedAt: now,
+              ))
+          .copyWith(
+        outcome: CustomOutcome.skipped,
+        notes: [
+          CustomNote(
+            id: _repository.newId(),
+            body: autoNoteText,
+            createdAt: now,
+            isAuto: true,
+          ),
+          ...carriedNotes,
+        ],
+        actionedAt: now,
+        startTime: null,
+        endTime: null,
         updatedAt: now,
       );
-      return current.copyWith(
-        records: [
-          ...current.records.where((item) => item.id != next.id),
-          next,
+
+      String newDate;
+      String newWeek;
+      if (task.kind == CustomTaskKind.weekOnce) {
+        newWeek = CustomPlanTime.nextWeek(task.weekStartDate);
+        newDate = CustomPlanTime.datesOfWeek(newWeek).first;
+      } else {
+        newDate = CustomPlanTime.shiftDate(slotDate, 1);
+        newWeek = CustomPlanTime.weekKeyForDate(newDate);
+      }
+
+      final newRecord = CustomRecord(
+        id: _repository.newId(),
+        taskId: taskId,
+        slotDate: newDate,
+        outcome: CustomOutcome.pending,
+        notes: [
+          for (final note in carriedNotes)
+            CustomNote(
+              id: _repository.newId(),
+              body: note.body,
+              createdAt: note.createdAt,
+            ),
         ],
+        deleted: false,
+        createdAt: now,
+        updatedAt: now,
       );
+
+      final tasks = [
+        for (final item in current.tasks)
+          if (item.id == taskId)
+            item.copyWith(
+              createdDate:
+                  task.kind == CustomTaskKind.weekOnce ? newDate : newDate,
+              weekStartDate: newWeek,
+              createdAt: now,
+              updatedAt: now,
+            )
+          else
+            item,
+      ];
+      var next = current.copyWith(tasks: tasks);
+      next = _replaceRecord(next, oldRecord);
+      return _replaceRecord(next, newRecord);
+    });
+  }
+
+  /// 记录面板内的绝对排序位次。
+  Future<void> setManualOrder({
+    required String panel,
+    required String entityId,
+    required int rank,
+    required bool crossType,
+    required String dateKey,
+    required String weekKey,
+  }) async {
+    await _update((current) {
+      final key = '$panel:$entityId';
+      final orders = Map<String, ManualOrder>.from(current.manualOrders);
+      orders[key] = ManualOrder(
+        rank: rank,
+        dateKey: dateKey,
+        weekKey: weekKey,
+        crossType: crossType,
+      );
+      return current.copyWith(manualOrders: orders);
     });
   }
 

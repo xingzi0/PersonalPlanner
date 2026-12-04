@@ -2,8 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../domain/custom_plan.dart';
+import '../../domain/custom_plan_sort.dart';
 import '../../providers/custom_plan_provider.dart';
 import '../widgets/note_manager_dialog.dart';
+
+const _completedBg = Color(0xFFE8F5E9);
+const _skippedBg = Color(0xFFF5F5F5);
+const _pendingBg = Color(0xFFFFEBEE);
 
 class SummaryDialog extends ConsumerStatefulWidget {
   final int initialTab;
@@ -96,7 +101,6 @@ class _SummaryDialogState extends ConsumerState<SummaryDialog>
     });
   }
 
-  /// 按周翻阅：在周详情里前后跳一周。
   void _changeWeek(int delta) {
     final next = CustomPlanTime.dateKeyOf(
       CustomPlanTime.parseDate(_detailWeek).add(Duration(days: 7 * delta)),
@@ -104,7 +108,6 @@ class _SummaryDialogState extends ConsumerState<SummaryDialog>
     _openWeekDetail(next);
   }
 
-  /// 按日翻阅：在日详情里前后跳一天。
   void _changeDay(int delta) {
     final next = CustomPlanTime.dateKeyOf(
       CustomPlanTime.parseDate(_detailDate).add(Duration(days: delta)),
@@ -112,58 +115,15 @@ class _SummaryDialogState extends ConsumerState<SummaryDialog>
     _openDayDetail(next);
   }
 
-  List<CustomTask> _dayTasks(CustomPlanData data, String dateKey) {
-    final weekKey = CustomPlanTime.weekKeyForDate(dateKey);
-    return data.tasks.where((task) {
-      return switch (task.kind) {
-        CustomTaskKind.daily => task.createdDate.compareTo(dateKey) <= 0,
-        CustomTaskKind.day => task.createdDate == dateKey,
-        CustomTaskKind.weekDaily =>
-          task.weekStartDate == weekKey &&
-              task.createdDate.compareTo(dateKey) <= 0,
-        CustomTaskKind.weekOnce => false,
-      };
-    }).toList();
-  }
+  List<CustomTask> _dayTasks(CustomPlanData data, String dateKey) =>
+      CustomPlanSort.dayTasks(data, dateKey);
 
-  List<CustomTask> _weekTasks(CustomPlanData data, String weekKey) {
-    return data.tasks
-        .where(
-          (task) =>
-              task.weekStartDate == weekKey &&
-              (task.kind == CustomTaskKind.weekOnce ||
-                  task.kind == CustomTaskKind.weekDaily),
-        )
-        .toList();
-  }
+  List<CustomTask> _weekTasks(CustomPlanData data, String weekKey) =>
+      CustomPlanSort.weekTasks(data, weekKey);
 
-  CustomRecord? _recordFor(
-    CustomPlanData data,
-    String taskId,
-    String slotDate,
-  ) {
-    for (final record in data.records) {
-      if (!record.deleted &&
-          record.taskId == taskId &&
-          record.slotDate == slotDate) {
-        return record;
-      }
-    }
-    return null;
-  }
-
-  CustomRecord? _recordForTaskInWeek(
-    CustomPlanData data,
-    String taskId,
-    String weekKey,
-  ) {
-    final dates = CustomPlanTime.datesOfWeek(weekKey);
-    for (final record in data.records) {
-      if (!record.deleted &&
-          record.taskId == taskId &&
-          dates.contains(record.slotDate)) {
-        return record;
-      }
+  CustomTask? _taskById(CustomPlanData data, String taskId) {
+    for (final task in data.tasks) {
+      if (task.id == taskId) return task;
     }
     return null;
   }
@@ -181,23 +141,15 @@ class _SummaryDialogState extends ConsumerState<SummaryDialog>
     await ref.read(customPlanProvider.notifier).deleteSummary(_summaryKey);
   }
 
-  Future<void> _showNoteManager(
-    CustomTask task,
-    String slotDate, {
-    required bool canAddNote,
-  }) async {
-    final data = ref.read(customPlanProvider).value;
-    final record = data == null ? null : _recordFor(data, task.id, slotDate);
-    await showDialog<void>(
-      context: context,
-      builder: (_) => NoteManagerDialog(
-        taskId: task.id,
-        slotDate: slotDate,
-        taskTitle: task.title,
-        notes: record?.notes ?? const [],
-        canAddNote: canAddNote,
-      ),
-    );
+  String? _normalizeTime(String value) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return null;
+    final match = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(trimmed);
+    if (match == null) return null;
+    final hour = int.parse(match.group(1)!);
+    final minute = int.parse(match.group(2)!);
+    if (hour > 23 || minute > 59) return null;
+    return '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
   }
 
   Future<void> _showOutcomeDialog(
@@ -206,15 +158,50 @@ class _SummaryDialogState extends ConsumerState<SummaryDialog>
     CustomOutcome outcome,
   ) async {
     final controller = TextEditingController();
+    final startController = TextEditingController();
+    final endController = TextEditingController();
     final result = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('${outcome.label}：${task.title}'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLines: 3,
-          decoration: const InputDecoration(hintText: '备注（可留空）'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (outcome == CustomOutcome.completed) ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: startController,
+                        decoration: const InputDecoration(
+                          labelText: '开始 HH:mm',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: endController,
+                        decoration: const InputDecoration(
+                          labelText: '结束 HH:mm',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+              ],
+              TextField(
+                controller: controller,
+                maxLines: 3,
+                decoration: const InputDecoration(hintText: '备注（可留空）'),
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(
@@ -229,43 +216,69 @@ class _SummaryDialogState extends ConsumerState<SummaryDialog>
       ),
     );
     if (result != true) return;
-    await ref
-        .read(customPlanProvider.notifier)
-        .setOutcome(
+    String? startTime;
+    String? endTime;
+    if (outcome == CustomOutcome.completed) {
+      startTime = _normalizeTime(startController.text);
+      endTime = _normalizeTime(endController.text);
+      if (startController.text.trim().isNotEmpty && startTime == null) return;
+      if (endController.text.trim().isNotEmpty && endTime == null) return;
+    }
+    await ref.read(customPlanProvider.notifier).setOutcome(
           taskId: task.id,
           slotDate: slotDate,
           outcome: outcome,
           note: controller.text,
+          startTime: startTime,
+          endTime: endTime,
         );
   }
 
-  Widget _taskActions(
+  Future<void> _showNoteManager(
     CustomTask task,
-    String slotDate, {
-    required bool canAddNote,
-  }) {
-    return PopupMenuButton<String>(
-      tooltip: '补操作',
-      onSelected: (value) {
-        switch (value) {
-          case 'complete':
-            _showOutcomeDialog(task, slotDate, CustomOutcome.completed);
-            break;
-          case 'skip':
-            _showOutcomeDialog(task, slotDate, CustomOutcome.skipped);
-            break;
-          case 'notes':
-            _showNoteManager(task, slotDate, canAddNote: canAddNote);
-            break;
-        }
-      },
-      itemBuilder: (context) => [
-        const PopupMenuItem(value: 'complete', child: Text('标记完成')),
-        const PopupMenuItem(value: 'skip', child: Text('标记跳过')),
-        const PopupMenuItem(value: 'notes', child: Text('管理备注')),
-      ],
+    String slotDate,
+    CustomRecord? record,
+  ) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => NoteManagerDialog(
+        taskId: task.id,
+        slotDate: slotDate,
+        taskTitle: task.title,
+        notes: record?.notes ?? const [],
+        canAddNote: true,
+        canEditTime: true,
+        startTime: record?.startTime,
+        endTime: record?.endTime,
+      ),
     );
   }
+
+  Widget _taskActions(CustomTask task, String slotDate) => PopupMenuButton<String>(
+        tooltip: '补操作',
+        onSelected: (value) {
+          if (value == 'complete') {
+            _showOutcomeDialog(task, slotDate, CustomOutcome.completed);
+          } else if (value == 'skip') {
+            _showOutcomeDialog(task, slotDate, CustomOutcome.skipped);
+          } else if (value == 'notes') {
+            final record = CustomPlanSort.recordFor(
+              ref.read(customPlanProvider).value ?? CustomPlanData.empty(
+                    deviceId: '',
+                    now: '',
+                  ),
+              task.id,
+              slotDate,
+            );
+            _showNoteManager(task, slotDate, record);
+          }
+        },
+        itemBuilder: (context) => const [
+          PopupMenuItem(value: 'complete', child: Text('标记完成')),
+          PopupMenuItem(value: 'skip', child: Text('标记跳过')),
+          PopupMenuItem(value: 'notes', child: Text('管理备注')),
+        ],
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -283,10 +296,7 @@ class _SummaryDialogState extends ConsumerState<SummaryDialog>
               title: const Text('记录总结'),
               bottom: TabBar(
                 controller: _tabController,
-                tabs: const [
-                  Tab(text: '日历'),
-                  Tab(text: '周历'),
-                ],
+                tabs: const [Tab(text: '日历'), Tab(text: '周历')],
               ),
               actions: [
                 IconButton(
@@ -306,20 +316,12 @@ class _SummaryDialogState extends ConsumerState<SummaryDialog>
   }
 
   Widget _buildCalendarTab(CustomPlanData data) {
-    if (_detailDate.isNotEmpty) {
-      return _buildDayDetail(data, _detailDate);
-    }
+    if (_detailDate.isNotEmpty) return _buildDayDetail(data, _detailDate);
     final firstWeekday = (_month.weekday - 1) % 7;
     final days = DateTime(_month.year, _month.month + 1, 0).day;
     return Column(
       children: [
         _monthHeader(),
-        Row(
-          children: [
-            for (final label in ['一', '二', '三', '四', '五', '六', '日'])
-              Expanded(child: Center(child: Text(label))),
-          ],
-        ),
         Expanded(
           child: GridView.builder(
             padding: const EdgeInsets.all(8),
@@ -346,10 +348,7 @@ class _SummaryDialogState extends ConsumerState<SummaryDialog>
                     if (hasRecords)
                       const Positioned(
                         bottom: 4,
-                        child: CircleAvatar(
-                          radius: 2,
-                          backgroundColor: Colors.blue,
-                        ),
+                        child: CircleAvatar(radius: 2, backgroundColor: Colors.blue),
                       ),
                   ],
                 ),
@@ -362,9 +361,7 @@ class _SummaryDialogState extends ConsumerState<SummaryDialog>
   }
 
   Widget _buildWeekTab(CustomPlanData data) {
-    if (_detailWeek.isNotEmpty) {
-      return _buildWeekDetail(data, _detailWeek);
-    }
+    if (_detailWeek.isNotEmpty) return _buildWeekDetail(data, _detailWeek);
     return Column(
       children: [
         _monthHeader(),
@@ -385,21 +382,21 @@ class _SummaryDialogState extends ConsumerState<SummaryDialog>
   }
 
   Widget _monthHeader() => Row(
-    children: [
-      IconButton(
-        onPressed: () => _changeMonth(-1),
-        icon: const Icon(Icons.chevron_left),
-      ),
-      Text(
-        '${_month.year}年${_month.month}月',
-        style: const TextStyle(fontWeight: FontWeight.bold),
-      ),
-      IconButton(
-        onPressed: () => _changeMonth(1),
-        icon: const Icon(Icons.chevron_right),
-      ),
-    ],
-  );
+        children: [
+          IconButton(
+            onPressed: () => _changeMonth(-1),
+            icon: const Icon(Icons.chevron_left),
+          ),
+          Text(
+            '${_month.year}年${_month.month}月',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          IconButton(
+            onPressed: () => _changeMonth(1),
+            icon: const Icon(Icons.chevron_right),
+          ),
+        ],
+      );
 
   int _weekIndexOf(String weekKey) {
     final start = CustomPlanTime.parseDate(weekKey);
@@ -407,15 +404,60 @@ class _SummaryDialogState extends ConsumerState<SummaryDialog>
     return (start.difference(first).inDays / 7).floor() + 1;
   }
 
+  Widget _section(String title, Color background, List<Widget> children) =>
+      Container(
+        margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: Text(title, style: const TextStyle(fontWeight: FontWeight.w500)),
+            ),
+            ...children,
+            if (children.isEmpty)
+              const Padding(
+                padding: EdgeInsets.only(left: 10, bottom: 8),
+                child: Text('无', style: TextStyle(color: Colors.grey, fontSize: 12)),
+              ),
+          ],
+        ),
+      );
+
   Widget _buildDayDetail(CustomPlanData data, String dateKey) {
-    final tasks = _dayTasks(data, dateKey);
-    final canAddNote = dateKey.compareTo(CustomPlanTime.dateKey()) < 0;
+    final completedRecords = CustomPlanSort.dayRecords(
+      data,
+      dateKey,
+      CustomOutcome.completed,
+    );
+    final skippedRecords = data.records
+        .where((record) =>
+            !record.deleted &&
+            record.slotDate == dateKey &&
+            record.outcome == CustomOutcome.skipped)
+        .toList()
+      ..sort((a, b) =>
+          (a.actionedAt ?? '').compareTo(b.actionedAt ?? ''));
+
+    final ended = CustomPlanTime.isEnded(dateKey);
+    final actedIds = <String>{
+      ...completedRecords.map((r) => r.taskId),
+      ...skippedRecords.map((r) => r.taskId),
+    };
+    final pendingTasks = ended
+        ? _dayTasks(data, dateKey)
+            .where((task) => !actedIds.contains(task.id))
+            .toList()
+        : <CustomTask>[];
+
     return Column(
       children: [
         ListTile(
-          leading: BackButton(
-            onPressed: () => setState(() => _detailDate = ''),
-          ),
+          leading: BackButton(onPressed: () => setState(() => _detailDate = '')),
           title: Row(
             children: [
               Expanded(child: Text('$dateKey 总结')),
@@ -439,15 +481,35 @@ class _SummaryDialogState extends ConsumerState<SummaryDialog>
         Expanded(
           child: ListView(
             children: [
-              for (final task in tasks)
-                _detailTile(
-                  task,
-                  _recordFor(data, task.id, dateKey)?.outcome ??
-                      CustomOutcome.pending,
-                  _recordFor(data, task.id, dateKey)?.notes ?? const [],
-                  trailing: _taskActions(task, dateKey, canAddNote: canAddNote),
-                ),
-              if (tasks.isEmpty) const ListTile(title: Text('这一天没有日行动任务')),
+              _section(
+                '已完成',
+                _completedBg,
+                [
+                  for (final record in completedRecords)
+                    _recordTile(data, record, dateKey),
+                ],
+              ),
+              _section(
+                '跳过',
+                _skippedBg,
+                [
+                  for (final record in skippedRecords)
+                    _recordTile(data, record, dateKey),
+                ],
+              ),
+              _section(
+                '未完成',
+                _pendingBg,
+                [
+                  for (final task in pendingTasks)
+                    ListTile(
+                      dense: true,
+                      title: Text(task.title),
+                      subtitle: Text(task.kind.label),
+                      trailing: _taskActions(task, dateKey),
+                    ),
+                ],
+              ),
             ],
           ),
         ),
@@ -456,21 +518,70 @@ class _SummaryDialogState extends ConsumerState<SummaryDialog>
     );
   }
 
+  Widget _recordTile(CustomPlanData data, CustomRecord record, String slotDate) {
+    final task = _taskById(data, record.taskId);
+    if (task == null) return const SizedBox.shrink();
+    final timeLabel = record.startTime == null
+        ? null
+        : '${record.startTime}--${record.endTime ?? ''}';
+    return ListTile(
+      dense: true,
+      title: Text(task.title),
+      subtitle: Text([
+        if (timeLabel != null) timeLabel,
+        for (final note in record.notes) note.body,
+      ].join(' · ')),
+      trailing: _taskActions(task, slotDate),
+    );
+  }
+
   Widget _buildWeekDetail(CustomPlanData data, String weekKey) {
-    final weekTasks = _weekTasks(data, weekKey);
     final currentWeek = CustomPlanTime.weekKeyForDate(CustomPlanTime.dateKey());
-    final canAddNote = weekKey.compareTo(currentWeek) < 0;
+    final orderedWeekTasks = _weekTasks(data, weekKey);
+    final completedRecords = <CustomRecord>[];
+    final skippedRecords = <CustomRecord>[];
+    final pendingTasks = <CustomTask>[];
+
+    for (final task in orderedWeekTasks) {
+      if (task.kind != CustomTaskKind.weekOnce) continue;
+      final record = CustomPlanSort.recordInWeek(data, task.id, weekKey);
+      if (record == null || record.outcome == CustomOutcome.pending) {
+        if (weekKey.compareTo(currentWeek) < 0) pendingTasks.add(task);
+      } else if (record.outcome == CustomOutcome.completed) {
+        completedRecords.add(record);
+      } else {
+        skippedRecords.add(record);
+      }
+    }
+    skippedRecords.sort((a, b) =>
+        (a.actionedAt ?? '').compareTo(b.actionedAt ?? ''));
+
+    final completedChildren = <Widget>[];
+    for (final record in completedRecords) {
+      completedChildren.add(
+        _recordTile(
+          data,
+          record,
+          CustomPlanSort.recordInWeek(data, record.taskId, weekKey)?.slotDate ??
+              CustomPlanTime.datesOfWeek(weekKey).first,
+        ),
+      );
+    }
+    for (final kind in [CustomTaskKind.weekDaily, CustomTaskKind.daily]) {
+      for (final task in CustomPlanSort.statsTasks(data, weekKey, kind)) {
+        final stats = CustomPlanSort.statsForTask(data, task, weekKey);
+        if (stats.total == 0) continue;
+        completedChildren.add(_statsTile(task, stats));
+      }
+    }
+
     return Column(
       children: [
         ListTile(
-          leading: BackButton(
-            onPressed: () => setState(() => _detailWeek = ''),
-          ),
+          leading: BackButton(onPressed: () => setState(() => _detailWeek = '')),
           title: Row(
             children: [
-              Expanded(
-                child: Text('${CustomPlanTime.weekLabel(weekKey)} 总结'),
-              ),
+              Expanded(child: Text('${CustomPlanTime.weekLabel(weekKey)} 总结')),
               IconButton(
                 tooltip: '上一周',
                 onPressed: () => _changeWeek(-1),
@@ -491,24 +602,36 @@ class _SummaryDialogState extends ConsumerState<SummaryDialog>
         Expanded(
           child: ListView(
             children: [
-              for (final task in weekTasks)
-                if (task.kind == CustomTaskKind.weekDaily)
-                  _weekDailyStatsTile(data, task, weekKey)
-                else
-                  _detailTile(
-                    task,
-                    _recordForTaskInWeek(data, task.id, weekKey)?.outcome ??
-                        CustomOutcome.pending,
-                    _recordForTaskInWeek(data, task.id, weekKey)?.notes ??
-                        const [],
-                    trailing: _taskActions(
-                      task,
-                      _recordForTaskInWeek(data, task.id, weekKey)?.slotDate ??
+              _section('已完成', _completedBg, completedChildren),
+              _section(
+                '跳过',
+                _skippedBg,
+                [
+                  for (final record in skippedRecords)
+                    _recordTile(
+                      data,
+                      record,
+                      CustomPlanSort.recordInWeek(
+                                data,
+                                record.taskId,
+                                weekKey,
+                              )?.slotDate ??
                           CustomPlanTime.datesOfWeek(weekKey).first,
-                      canAddNote: canAddNote,
                     ),
-                  ),
-              if (weekTasks.isEmpty) const ListTile(title: Text('这一周没有周行动任务')),
+                ],
+              ),
+              _section(
+                '未完成',
+                _pendingBg,
+                [
+                  for (final task in pendingTasks)
+                    ListTile(
+                      dense: true,
+                      title: Text(task.title),
+                      subtitle: const Text('本周单次任务'),
+                    ),
+                ],
+              ),
             ],
           ),
         ),
@@ -517,78 +640,50 @@ class _SummaryDialogState extends ConsumerState<SummaryDialog>
     );
   }
 
-  Widget _weekDailyStatsTile(
-    CustomPlanData data,
+  Widget _statsTile(
     CustomTask task,
-    String weekKey,
-  ) {
-    var completed = 0;
-    var skipped = 0;
-    var pending = 0;
-    for (final date in CustomPlanTime.datesOfWeek(weekKey)) {
-      final applies = _dayTasks(data, date).any((item) => item.id == task.id);
-      if (!applies) continue;
-      final outcome =
-          _recordFor(data, task.id, date)?.outcome ?? CustomOutcome.pending;
-      switch (outcome) {
-        case CustomOutcome.completed:
-          completed++;
-          break;
-        case CustomOutcome.skipped:
-          skipped++;
-          break;
-        case CustomOutcome.pending:
-          pending++;
-          break;
-      }
-    }
-    return ListTile(
-      dense: true,
-      title: Text(task.title),
-      subtitle: Text('完成 $completed · 跳过 $skipped · 未完成 $pending'),
-    );
-  }
-
-  Widget _detailTile(
-    CustomTask task,
-    CustomOutcome outcome,
-    List<CustomNote> notes, {
-    Widget? trailing,
-  }) => ListTile(
-    dense: true,
-    title: Text(task.title),
-    subtitle: Text(
-      notes.isEmpty
-          ? outcome.label
-          : '${outcome.label} · ${notes.map((note) => note.body).join(' / ')}',
-    ),
-    trailing: trailing,
-  );
+    ({int completed, int skipped, int pending, int total}) stats,
+  ) =>
+      ListTile(
+        dense: true,
+        title: Text('${task.kind.label}："${task.title}"'),
+        subtitle: Text(
+          '已完成：${stats.completed}/${stats.total} · '
+          '跳过：${stats.skipped}/${stats.total} · '
+          '未完成：${stats.pending}/${stats.total}',
+        ),
+      );
 
   Widget _summaryEditor() => Container(
-    decoration: BoxDecoration(
-      border: Border(top: BorderSide(color: Colors.black12)),
-    ),
-    padding: const EdgeInsets.all(8),
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        TextField(
-          controller: _noteController,
-          maxLines: 3,
-          decoration: const InputDecoration(
-            labelText: '手写总结',
-            border: OutlineInputBorder(),
-          ),
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: Colors.black12)),
         ),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
+        padding: const EdgeInsets.all(8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            TextButton(onPressed: _deleteSummary, child: const Text('删除总结')),
-            FilledButton(onPressed: _saveSummary, child: const Text('保存总结')),
+            TextField(
+              controller: _noteController,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                labelText: '手写总结',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: _deleteSummary,
+                  child: const Text('删除总结'),
+                ),
+                FilledButton(
+                  onPressed: _saveSummary,
+                  child: const Text('保存总结'),
+                ),
+              ],
+            ),
           ],
         ),
-      ],
-    ),
-  );
+      );
 }
