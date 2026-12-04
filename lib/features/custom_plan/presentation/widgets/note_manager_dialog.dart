@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../domain/custom_plan.dart';
 import '../../providers/custom_plan_provider.dart';
+import 'time_input.dart';
 
 /// 备注管理弹窗：追加、编辑、删除单条备注，可选管理完成记录的时间。
 ///
@@ -151,22 +152,17 @@ class _NoteManagerDialogState extends ConsumerState<NoteManagerDialog> {
     }
   }
 
-  String? _normalizeTime(String value) {
-    final trimmed = value.trim();
-    if (trimmed.isEmpty) return null;
-    final match = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(trimmed);
-    if (match == null) return null;
-    final hour = int.parse(match.group(1)!);
-    final minute = int.parse(match.group(2)!);
-    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
-    return '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
-  }
-
   Future<void> _saveTime() async {
-    final start = _normalizeTime(_startController.text);
-    final end = _normalizeTime(_endController.text);
-    if (_startController.text.trim().isNotEmpty && start == null) return;
-    if (_endController.text.trim().isNotEmpty && end == null) return;
+    final start = normalizePlanTime(_startController.text);
+    final end = normalizePlanTime(_endController.text);
+    final hasInvalidTime = [_startController.text, _endController.text]
+        .any((text) => text.trim().isNotEmpty && normalizePlanTime(text) == null);
+    if (hasInvalidTime) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('请输入有效时间，例如 0900')),
+      );
+      return;
+    }
     await ref.read(customPlanProvider.notifier).setRecordTime(
           taskId: widget.taskId,
           slotDate: widget.slotDate,
@@ -212,8 +208,10 @@ class _NoteManagerDialogState extends ConsumerState<NoteManagerDialog> {
                     Expanded(
                       child: TextField(
                         controller: _startController,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: const [TimeInputFormatter()],
                         decoration: const InputDecoration(
-                          labelText: '开始 HH:mm',
+                          labelText: '开始',
                           border: OutlineInputBorder(),
                         ),
                       ),
@@ -222,8 +220,10 @@ class _NoteManagerDialogState extends ConsumerState<NoteManagerDialog> {
                     Expanded(
                       child: TextField(
                         controller: _endController,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: const [TimeInputFormatter()],
                         decoration: const InputDecoration(
-                          labelText: '结束 HH:mm',
+                          labelText: '结束',
                           border: OutlineInputBorder(),
                         ),
                       ),

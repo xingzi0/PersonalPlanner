@@ -404,8 +404,9 @@ class _SummaryDialogState extends ConsumerState<SummaryDialog>
     return (start.difference(first).inDays / 7).floor() + 1;
   }
 
-  Widget _section(String title, Color background, List<Widget> children) =>
-      Container(
+  Widget _section(String title, Color background, List<Widget> children) {
+    if (children.isEmpty) return const SizedBox.shrink();
+    return Container(
         margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
           color: background,
@@ -419,14 +420,10 @@ class _SummaryDialogState extends ConsumerState<SummaryDialog>
               child: Text(title, style: const TextStyle(fontWeight: FontWeight.w500)),
             ),
             ...children,
-            if (children.isEmpty)
-              const Padding(
-                padding: EdgeInsets.only(left: 10, bottom: 8),
-                child: Text('无', style: TextStyle(color: Colors.grey, fontSize: 12)),
-              ),
           ],
         ),
       );
+  }
 
   Widget _buildDayDetail(CustomPlanData data, String dateKey) {
     final completedRecords = CustomPlanSort.dayRecords(

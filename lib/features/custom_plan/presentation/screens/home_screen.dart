@@ -6,6 +6,7 @@ import '../../domain/custom_plan_sort.dart';
 import '../../providers/custom_plan_provider.dart';
 import '../widgets/color_picker_dialog.dart';
 import '../widgets/note_manager_dialog.dart';
+import '../widgets/time_input.dart';
 import 'summary_dialog.dart';
 
 /// 把颜色与白色混合，得到色相明显但仍可读的柔和背景。
@@ -70,17 +71,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (task.id == taskId) return task;
     }
     return null;
-  }
-
-  String? _normalizeTime(String value) {
-    final trimmed = value.trim();
-    if (trimmed.isEmpty) return null;
-    final match = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(trimmed);
-    if (match == null) return null;
-    final hour = int.parse(match.group(1)!);
-    final minute = int.parse(match.group(2)!);
-    if (hour > 23 || minute > 59) return null;
-    return '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
   }
 
   Future<void> _showCreateDialog(CustomTaskKind kind) async {
@@ -148,8 +138,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     Expanded(
                       child: TextField(
                         controller: startController,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: const [TimeInputFormatter()],
                         decoration: const InputDecoration(
-                          labelText: '开始 HH:mm',
+                          labelText: '开始',
                           border: OutlineInputBorder(),
                         ),
                       ),
@@ -158,8 +150,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     Expanded(
                       child: TextField(
                         controller: endController,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: const [TimeInputFormatter()],
                         decoration: const InputDecoration(
-                          labelText: '结束 HH:mm',
+                          labelText: '结束',
                           border: OutlineInputBorder(),
                         ),
                       ),
@@ -188,7 +182,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               child: Text(postponeLabel),
             ),
           FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, 'confirm'),
+            onPressed: () {
+              if (isCompleted) {
+                final hasInvalidTime = [startController.text, endController.text]
+                    .any((text) =>
+                        text.trim().isNotEmpty &&
+                        normalizePlanTime(text) == null);
+                if (hasInvalidTime) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('请输入有效时间，例如 0900')),
+                  );
+                  return;
+                }
+              }
+              Navigator.pop(dialogContext, 'confirm');
+            },
             child: Text(outcome.label),
           ),
         ],
@@ -207,10 +215,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     String? startTime;
     String? endTime;
     if (isCompleted) {
-      startTime = _normalizeTime(startController.text);
-      endTime = _normalizeTime(endController.text);
-      if (startController.text.trim().isNotEmpty && startTime == null) return;
-      if (endController.text.trim().isNotEmpty && endTime == null) return;
+      startTime = normalizePlanTime(startController.text);
+      endTime = normalizePlanTime(endController.text);
     }
     await notifier.setOutcome(
       taskId: task.id,
