@@ -573,6 +573,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
               itemBuilder: (context, index) {
                 final task = tasks[index];
+                final record = _recordFor(data, task.id, _dateKey);
                 return _DraggableItem(
                   key: ValueKey(task.id),
                   index: index,
@@ -580,7 +581,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     task: task,
                     color: data.colors.taskColor(task.kind),
                     subtitle: '待处理',
-                    notes: const [],
+                    notes: record?.notes ?? const [],
                     onComplete: () => _showOutcomeDialog(
                       task,
                       _dateKey,
@@ -595,6 +596,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       task,
                       _dateKey,
                       canAddNote: true,
+                      record: record,
                     ),
                     onDelete: () =>
                         ref.read(customPlanProvider.notifier).deleteTask(task.id),

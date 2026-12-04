@@ -171,9 +171,28 @@ class _NoteManagerDialogState extends ConsumerState<NoteManagerDialog> {
         );
   }
 
+  /// 从 provider 读取当前数据，避免弹窗停留在打开那一刻的旧备注列表。
+  List<CustomNote> _liveNotes(CustomPlanData? data) {
+    if (data == null) return widget.notes;
+    if (_isTaskNote) {
+      for (final task in data.tasks) {
+        if (task.id == widget.weekTaskId) return task.weekNotes;
+      }
+      return widget.notes;
+    }
+    for (final record in data.records) {
+      if (record.taskId == widget.taskId &&
+          record.slotDate == widget.slotDate) {
+        return record.notes;
+      }
+    }
+    return const [];
+  }
+
   @override
   Widget build(BuildContext context) {
-    final notes = [...widget.notes]
+    final data = ref.watch(customPlanProvider).value;
+    final notes = [..._liveNotes(data)]
       ..sort((a, b) {
         if (a.isAuto != b.isAuto) return a.isAuto ? -1 : 1;
         return a.createdAt.compareTo(b.createdAt);
