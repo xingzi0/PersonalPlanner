@@ -4,22 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../domain/custom_plan.dart';
 import '../../domain/custom_plan_sort.dart';
 import '../../providers/custom_plan_provider.dart';
+import '../widgets/color_picker_dialog.dart';
 import '../widgets/note_manager_dialog.dart';
 import 'summary_dialog.dart';
 
-const _presetColors = <int>[
-  0xFFE8EAF6,
-  0xFFF3F6FF,
-  0xFFE8F5E9,
-  0xFFFFF4E0,
-  0xFFF3E5F5,
-  0xFF5C6BC0,
-  0xFF26A69A,
-  0xFFFF8F00,
-  0xFFEC407A,
-  0xFF37474F,
-  0xFFFFFFFF,
-];
+/// 把颜色与白色混合，得到色相明显但仍可读的柔和背景。
+Color softBackground(Color color) => Color.lerp(color, Colors.white, 0.70)!;
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -268,44 +258,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  Future<void> _showCustomColorDialog(String key, int current) async {
-    final controller = TextEditingController(
-      text: '#${current.toRadixString(16).padLeft(8, '0').toUpperCase()}',
-    );
-    final saved = await showDialog<bool>(
+  Future<void> _pickTaskColor(String key, Color current) async {
+    final picked = await showColorPicker(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('自定义颜色'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: '颜色值，如 #FF5C6BC0',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
+      initialColor: current,
+      title: '选择颜色',
     );
-    if (saved != true) return;
-    var text = controller.text.trim().replaceFirst('#', '');
-    if (text.length == 6) text = 'FF$text';
-    if (text.length != 8) return;
-    final value = int.tryParse(text, radix: 16);
-    if (value == null) return;
-    await ref.read(customPlanProvider.notifier).setTaskColor(key, value);
+    if (picked == null) return;
+    await ref
+        .read(customPlanProvider.notifier)
+        .setTaskColor(key, picked.value);
   }
 
   void _showColorSettings(CustomPlanData data) {
+    final entries = <(String, String, Color)>[
+      ('今日任务', 'dayTask', data.colors.dayTaskColor),
+      ('日常任务', 'dailyTask', data.colors.dailyTaskColor),
+      ('本周单次任务', 'weekOnceTask', data.colors.weekOnceTaskColor),
+      ('本周持续任务', 'weekDailyTask', data.colors.weekDailyTaskColor),
+    ];
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -316,36 +287,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('颜色设置', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 12),
-              _ColorSection(
-                title: '面板颜色',
-                entries: [
-                  ('顶栏', 'header', data.colors.header),
-                  ('日行动面板', 'dayAction', data.colors.dayAction),
-                  ('今日成就面板', 'dayAchievement', data.colors.dayAchievement),
-                  ('周行动面板', 'weekAction', data.colors.weekAction),
-                  ('本周成就面板', 'weekAchievement', data.colors.weekAchievement),
-                ],
-                onChanged: (key, color) => ref
-                    .read(customPlanProvider.notifier)
-                    .setPanelColor(key, color),
+              Text('任务颜色', style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 4),
+              const Text(
+                '任务条与对应成就使用同一颜色',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
               ),
               const SizedBox(height: 12),
-              _ColorSection(
-                title: '任务颜色（同时用于对应成就）',
-                entries: [
-                  ('日常任务', 'dailyTask', data.colors.dailyTask),
-                  ('今日任务', 'dayTask', data.colors.dayTask),
-                  ('本周持续任务', 'weekDailyTask', data.colors.weekDailyTask),
-                  ('本周单次任务', 'weekOnceTask', data.colors.weekOnceTask),
-                ],
-                allowCustom: true,
-                onChanged: (key, color) => ref
-                    .read(customPlanProvider.notifier)
-                    .setTaskColor(key, color),
-                onCustom: _showCustomColorDialog,
-              ),
+              for (final entry in entries)
+                _TaskColorRow(
+                  label: entry.$1,
+                  color: entry.$3,
+                  onPick: () => _pickTaskColor(entry.$2, entry.$3),
+                ),
             ],
           ),
         ),
@@ -402,7 +356,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   Widget _buildHome(CustomPlanData data) {
     return Container(
-      color: data.colors.headerColor.withOpacity(0.18),
+      color: softBackground(data.colors.headerColor),
       child: Column(
         children: [
           _buildTopBar(data),
@@ -845,7 +799,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }) {
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      color: color.withOpacity(0.16),
+      color: softBackground(color),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1025,7 +979,7 @@ class _StatsRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Card(
         margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        color: color.withOpacity(0.16),
+        color: softBackground(color),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           child: Row(
@@ -1050,71 +1004,45 @@ class _StatsRow extends StatelessWidget {
       );
 }
 
-class _ColorSection extends StatelessWidget {
-  final String title;
-  final List<(String, String, int)> entries;
-  final void Function(String key, int color) onChanged;
-  final bool allowCustom;
-  final Future<void> Function(String key, int color)? onCustom;
+class _TaskColorRow extends StatelessWidget {
+  final String label;
+  final Color color;
+  final VoidCallback onPick;
 
-  const _ColorSection({
-    required this.title,
-    required this.entries,
-    required this.onChanged,
-    this.allowCustom = false,
-    this.onCustom,
+  const _TaskColorRow({
+    required this.label,
+    required this.color,
+    required this.onPick,
   });
 
   @override
   Widget build(BuildContext context) {
-    return ExpansionTile(
-      title: Text(title),
-      initiallyExpanded: true,
-      children: entries.map((entry) {
-        return ListTile(
-          dense: true,
-          title: Text(entry.$1),
-          trailing: SizedBox(
-            width: 260,
-            child: Wrap(
-              alignment: WrapAlignment.end,
-              spacing: 4,
-              runSpacing: 4,
-              children: [
-                for (final color in _presetColors)
-                  InkWell(
-                    onTap: () => onChanged(entry.$2, color),
-                    child: Container(
-                      width: 24,
-                      height: 24,
-                      decoration: BoxDecoration(
-                        color: Color(color),
-                        border: Border.all(
-                          color: color == entry.$3 ? Colors.black : Colors.grey,
-                          width: color == entry.$3 ? 3 : 1,
-                        ),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                    ),
-                  ),
-                if (allowCustom && onCustom != null)
-                  InkWell(
-                    onTap: () => onCustom!(entry.$2, entry.$3),
-                    child: Container(
-                      width: 24,
-                      height: 24,
-                      decoration: BoxDecoration(
-                        border: Border.all(color: Colors.grey),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: const Icon(Icons.colorize, size: 16),
-                    ),
-                  ),
-              ],
+    return ListTile(
+      dense: true,
+      title: Text(label),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          GestureDetector(
+            onTap: onPick,
+            child: Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: color,
+                border: Border.all(color: Colors.black26, width: 1),
+              ),
             ),
           ),
-        );
-      }).toList(),
+          const SizedBox(width: 6),
+          IconButton(
+            tooltip: '打开取色器',
+            onPressed: onPick,
+            icon: const Icon(Icons.colorize),
+          ),
+        ],
+      ),
     );
   }
 }
