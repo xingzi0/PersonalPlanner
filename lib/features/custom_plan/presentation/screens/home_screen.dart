@@ -294,7 +294,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                '面板颜色（四个面板统一）',
+                '面板颜色',
                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
               ),
               const SizedBox(height: 2),
@@ -309,7 +309,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
               const Divider(height: 12),
               const Text(
-                '任务颜色（任务条与对应成就使用同一颜色）',
+                '任务颜色',
                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
               ),
               const SizedBox(height: 2),
@@ -555,6 +555,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       child: tasks.isEmpty
           ? const Center(child: Text('没有待处理的日行动'))
           : ReorderableListView.builder(
+              buildDefaultDragHandles: false,
               itemCount: tasks.length,
               onReorder: (oldIndex, newIndex) => _onReorder(
                 panel: CustomPlanSort.dayAction,
@@ -566,8 +567,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
               itemBuilder: (context, index) {
                 final task = tasks[index];
-                return KeyedSubtree(
+                return _DraggableItem(
                   key: ValueKey(task.id),
+                  index: index,
                   child: _taskTile(
                     task: task,
                     color: data.colors.taskColor(task.kind),
@@ -609,6 +611,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       child: records.isEmpty
           ? const Center(child: Text('今天还没有已完成的任务'))
           : ReorderableListView.builder(
+              buildDefaultDragHandles: false,
               itemCount: records.length,
               onReorder: (oldIndex, newIndex) => _onReorder(
                 panel: CustomPlanSort.dayAchievement,
@@ -626,8 +629,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 final timeLabel = record.startTime == null
                     ? null
                     : '${record.startTime}--${record.endTime ?? ''}';
-                return KeyedSubtree(
+                return _DraggableItem(
                   key: ValueKey(record.id),
+                  index: index,
                   child: _taskTile(
                     task: task,
                     color: data.colors.taskColor(task.kind),
@@ -669,6 +673,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       child: tasks.isEmpty
           ? const Center(child: Text('这一周还没有周行动'))
           : ReorderableListView.builder(
+              buildDefaultDragHandles: false,
               itemCount: tasks.length,
               onReorder: (oldIndex, newIndex) => _onReorder(
                 panel: CustomPlanSort.weekAction,
@@ -686,8 +691,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     : null;
                 final onceSlot = onceRecord?.slotDate ??
                     CustomPlanTime.datesOfWeek(_weekKey).first;
-                return KeyedSubtree(
+                return _DraggableItem(
                   key: ValueKey(task.id),
+                  index: index,
                   child: _taskTile(
                     task: task,
                     color: data.colors.taskColor(task.kind),
@@ -754,6 +760,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       child: entries.isEmpty
           ? const Center(child: Text('本周还没有成就记录'))
           : ReorderableListView.builder(
+              buildDefaultDragHandles: false,
               itemCount: entries.length,
               onReorder: (oldIndex, newIndex) => _onReorder(
                 panel: CustomPlanSort.weekAchievement,
@@ -775,8 +782,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   final timeLabel = record.startTime == null
                       ? null
                       : '${record.startTime}--${record.endTime ?? ''}';
-                  return KeyedSubtree(
+                  return _DraggableItem(
                     key: ValueKey(entry.id),
+                    index: index,
                     child: _taskTile(
                       task: task,
                       color: data.colors.taskColor(task.kind),
@@ -798,10 +806,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 }
                 final task = entry.statsTask!;
                 final stats = CustomPlanSort.statsForTask(data, task, _weekKey);
-                return KeyedSubtree(
+                return _DraggableItem(
                   key: ValueKey(entry.id),
+                  index: index,
                   child: _StatsRow(
-                    label: '${task.kind.label}："${task.title}"',
+                    label: '${task.kind.label}：${task.title}',
                     color: data.colors.taskColor(task.kind),
                     completed: stats.completed,
                     skipped: stats.skipped,
@@ -875,6 +884,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onDelete != null ||
               onDeleteRecord != null)
             PopupMenuButton<String>(
+              tooltip: '',
               onSelected: (value) {
                 switch (value) {
                   case 'complete':
@@ -1030,6 +1040,24 @@ class _StatsRow extends StatelessWidget {
             ],
           ),
         ),
+      );
+}
+
+/// 整条任务/成就按住即可拖动，右侧不再显示默认拖动把手。
+class _DraggableItem extends StatelessWidget {
+  final int index;
+  final Widget child;
+
+  const _DraggableItem({
+    required super.key,
+    required this.index,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) => ReorderableDragStartListener(
+        index: index,
+        child: child,
       );
 }
 

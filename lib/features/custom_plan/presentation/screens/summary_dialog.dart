@@ -255,7 +255,7 @@ class _SummaryDialogState extends ConsumerState<SummaryDialog>
   }
 
   Widget _taskActions(CustomTask task, String slotDate) => PopupMenuButton<String>(
-        tooltip: '补操作',
+        tooltip: '',
         onSelected: (value) {
           if (value == 'complete') {
             _showOutcomeDialog(task, slotDate, CustomOutcome.completed);
@@ -646,7 +646,7 @@ class _SummaryDialogState extends ConsumerState<SummaryDialog>
   ) =>
       ListTile(
         dense: true,
-        title: Text('${task.kind.label}："${task.title}"'),
+        title: Text('${task.kind.label}：${task.title}'),
         subtitle: Text(
           '已完成：${stats.completed}/${stats.total} · '
           '跳过：${stats.skipped}/${stats.total} · '

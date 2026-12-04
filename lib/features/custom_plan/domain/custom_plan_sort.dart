@@ -243,7 +243,11 @@ class CustomPlanSort {
         weekKey: '*',
       );
     }
-    return weekTasks(data, weekKey);
+    // 统计行只包含本周持续任务，不能把同在周行动栏里的本周单次任务算进去。
+    return weekTasks(
+      data,
+      weekKey,
+    ).where((task) => task.kind == CustomTaskKind.weekDaily).toList();
   }
 }
 
